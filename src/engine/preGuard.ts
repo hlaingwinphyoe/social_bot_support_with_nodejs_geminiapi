@@ -16,7 +16,7 @@ const SECRET_WARNING =
   'လုံခြုံရေးအတွက် OTP / PIN / Password တွေကို Chat ထဲမှာ မပို့ပါနဲ့ သူငယ်ချင်း။';
 
 const START_GREETING =
-  'မင်္ဂလာပါ သူငယ်ချင်း! ကျွန်တော်က BFF Sports ရဲ့ လုံးလုံး AI bot ပါ ⚽\nနေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ (DFS) နဲ့ App အသုံးပြုနည်းတွေကို ကူညီဖြေကြားပေးနေပါတယ်။ ဘာသိချင်တာရှိလဲ မေးနိုင်ပါတယ်နော်။';
+  'မင်္ဂလာပါ သူငယ်ချင်း! လုံးလုံးက BFF Sports ရဲ့ AI bot ပါ ⚽\nနေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ (DFS) နဲ့ App အသုံးပြုနည်းတွေကို ကူညီဖြေကြားပေးနေပါတယ်။ ဘာသိချင်တာရှိလဲ မေးနိုင်ပါတယ်နော်။';
 
 const VOICE_OR_OTHER_REPLY =
   'သူငယ်ချင်း Voice နဲ့ Sticker တွေကို လုံးလုံး နားမလည်သေးလို့ စာနဲ့ ရေးပို့ပေးပါနော်။';
@@ -31,13 +31,13 @@ const OUT_OF_SCOPE_DEFLECTION =
   "လုံးလုံးက လောလောဆယ် နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ (DFS) နဲ့ app အခြေခံမေးခွန်းတွေကိုပဲ ဖြေပေးနေပါတယ် သူငယ်ချင်း — အက်မင်နဲ့ ပြောချင်ရင် 'admin' လို့ ရေးပို့ပေးပါ";
 
 const KEYWORD_THEN_CODE_RE =
-  /((?:otp|pin|passcode|password|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\d\u1040-\u1049]{0,12})([\d\u1040-\u1049]{4,8})/gi;
+  /((?:(?<![A-Za-z])(?:otp|pin|passcode|password)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\d\u1040-\u1049]{0,12})([\d\u1040-\u1049]{4,8})/gi;
 const CODE_THEN_KEYWORD_RE =
-  /([\d\u1040-\u1049]{4,8})(\s*(?:က\s*)?(?:otp|pin|passcode|ကုဒ်))/gi;
+  /(?<![\d\u1040-\u1049])([\d\u1040-\u1049]{4,8})(\s*(?:က\s*)?(?:(?<![A-Za-z])(?:otp|pin|passcode)(?![A-Za-z])|ကုဒ်))/gi;
 const PASSWORD_ASSIGN_RE =
-  /((?:password|passcode|pw|လျှို့ဝှက်နံပါတ်)\s*(?::|=|is)\s*)([A-Za-z0-9!@#$%^&*._-]{4,})/gi;
+  /((?:(?<![A-Za-z])(?:password|passcode|pw)(?![A-Za-z])|လျှို့ဝှက်နံပါတ်)\s*(?::|=|is)\s*)([A-Za-z0-9!@#$%^&*._-]{4,})/gi;
 const PASSWORD_SPACE_TOKEN_RE =
-  /((?:password|passcode|pw)\s+)((?=[A-Za-z0-9!@#$%^&*._-]*[\d!@#$%^&*._-])[A-Za-z0-9!@#$%^&*._-]{4,})/gi;
+  /((?<![A-Za-z])(?:password|passcode|pw)(?![A-Za-z])\s+)((?=[A-Za-z0-9!@#$%^&*._-]*[\d!@#$%^&*._-])[A-Za-z0-9!@#$%^&*._-]{4,})/gi;
 
 const SAFE_PASSWORD_WORDS = new Set([
   'reset',
@@ -61,7 +61,7 @@ const SAFETY_OR_HUMAN_PATTERNS: Array<{ reason: string; pattern: RegExp }> = [
   {
     reason: 'underage_or_gambling_harm',
     pattern:
-      /(?:၁၈\s*နှစ်\s*အောက်|under\s*18|underage|(?:1[0-7]|၁[၀-၇])\s*နှစ်|လောင်းကစား.*(?:စွဲ|အခက်အခဲ|ရှုံး|အကြွေး|ပျက်)|gambling\s*addict|self[\s-]*harm|suicide|သတ်သေ)/i,
+      /(?:၁၈\s*နှစ်\s*အောက်|under\s*18|underage|(?<![0-9\u1040-\u1049])(?:1[0-7]|၁[၀-၇])\s*နှစ်|လောင်းကစား.*(?:စွဲ|အခက်အခဲ|ရှုံး|အကြွေး|ပျက်)|gambling\s*addict|self[\s-]*harm|suicide|သတ်သေ)/i,
   },
   {
     reason: 'explicit_human_request',
@@ -78,7 +78,7 @@ const ACCOUNT_ESCALATION_PATTERNS: Array<{ reason: string; pattern: RegExp }> = 
   {
     reason: 'payment_or_prize_pending',
     pattern:
-      /(?:(?:coin|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|bill|ဆု|prize|diamond|ဂျာစီ|withdraw|ထုတ်|ဖြည့်|top[\s-]*up|deposit).*(?:မဝင်|pending|ကြာနေ|ကြာပြီ|ကြာသွား|မရောက်|မရ|စစ်ပေး|ကျန်|ပြေစာ|slip)|(?:မဝင်|pending|မရောက်|ပြေစာ|slip).*(?:coin|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|bill|ဆု|prize|withdraw|ထုတ်|ဖြည့်))/i,
+      /(?:(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])diamonds?(?![A-Za-z])|ဂျာစီ|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်|(?<![A-Za-z])top[\s-]*up(?![A-Za-z])|(?<![A-Za-z])deposit(?![A-Za-z])).*(?:မဝင်|(?<![A-Za-z])pending(?![A-Za-z])|ကြာနေ|ကြာပြီ|ကြာသွား|မရောက်|မရ|စစ်ပေး|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z]))|(?:မဝင်|(?<![A-Za-z])pending(?![A-Za-z])|မရောက်|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z])).*(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်))/i,
   },
   {
     reason: 'wrong_or_double_transfer',
@@ -88,7 +88,7 @@ const ACCOUNT_ESCALATION_PATTERNS: Array<{ reason: string; pattern: RegExp }> = 
   {
     reason: 'missing_premium_rank_or_app_error',
     pattern:
-      /(?:(?:premium|pm).*(?:ပျောက်|မရ|မပေါ်|မဝင်|ပြုတ်|error)|(?:အမှတ်|အဆင့်|points?|rank).*(?:မှား|မတက်|ပျောက်|လျော့|wrong)|(?:ပွဲ\s*မပေါ်|app\s*error|error\s*တက်|crash|ဝင်မရ))/i,
+      /(?:(?:(?<![A-Za-z])premium(?![A-Za-z])|(?<!\d\s*|\d:\d{2}\s*)(?<![A-Za-z])pm(?![A-Za-z])).*(?:ပျောက်|မရ|မပေါ်|မဝင်|ပြုတ်|error)|(?:အမှတ်|အဆင့်|points?|rank).*(?:မှား|မတက်|ပျောက်|လျော့|wrong)|(?:ပွဲ\s*မပေါ်|app\s*error|error\s*တက်|crash|ဝင်မရ))/i,
   },
   {
     reason: 'otp_or_contact_change',
@@ -117,17 +117,7 @@ export function redactSensitiveTokens(text: string): { sanitized: string; hadSec
   }
 
   let hadSecret = false;
-  let sanitized = text.replace(KEYWORD_THEN_CODE_RE, (_m, prefix: string) => {
-    hadSecret = true;
-    return `${prefix}[REDACTED]`;
-  });
-
-  sanitized = sanitized.replace(CODE_THEN_KEYWORD_RE, (_m, _code: string, suffix: string) => {
-    hadSecret = true;
-    return `[REDACTED]${suffix}`;
-  });
-
-  sanitized = sanitized.replace(PASSWORD_ASSIGN_RE, (full, prefix: string, token: string) => {
+  let sanitized = text.replace(PASSWORD_ASSIGN_RE, (full, prefix: string, token: string) => {
     if (SAFE_PASSWORD_WORDS.has(token.toLowerCase())) {
       return full;
     }
@@ -138,6 +128,16 @@ export function redactSensitiveTokens(text: string): { sanitized: string; hadSec
   sanitized = sanitized.replace(PASSWORD_SPACE_TOKEN_RE, (_m, prefix: string) => {
     hadSecret = true;
     return `${prefix}[REDACTED]`;
+  });
+
+  sanitized = sanitized.replace(KEYWORD_THEN_CODE_RE, (_m, prefix: string) => {
+    hadSecret = true;
+    return `${prefix}[REDACTED]`;
+  });
+
+  sanitized = sanitized.replace(CODE_THEN_KEYWORD_RE, (_m, _code: string, suffix: string) => {
+    hadSecret = true;
+    return `[REDACTED]${suffix}`;
   });
 
   return { sanitized, hadSecret };
@@ -213,6 +213,18 @@ export function runPreGuard(
       });
     }
 
+    const accountReason = matchPatternReason(sanitizedText, ACCOUNT_ESCALATION_PATTERNS);
+    if (accountReason) {
+      return attachSecretWarning({
+        type: 'escalate',
+        intakeKind: 'account',
+        escalationReason: accountReason,
+        forwardMedia: true,
+        sanitizedText,
+        hadSecret,
+      });
+    }
+
     if (MEDIA_ESCALATION_RE.test(sanitizedText) || session.mode !== 'BOT') {
       return attachSecretWarning({
         type: 'escalate',
@@ -254,16 +266,6 @@ export function runPreGuard(
     });
   }
 
-  if (dfs?.isPaidContest && PAID_DFS_QUERY_RE.test(sanitizedText)) {
-    return attachSecretWarning({
-      type: 'escalate',
-      intakeKind: 'safety_or_human',
-      escalationReason: 'paid_dfs_contest',
-      sanitizedText,
-      hadSecret,
-    });
-  }
-
   if (BXB_RE.test(sanitizedText)) {
     return {
       type: 'direct_reply',
@@ -292,6 +294,16 @@ export function runPreGuard(
       sanitizedText,
       hadSecret,
     };
+  }
+
+  if (dfs?.isPaidContest && PAID_DFS_QUERY_RE.test(sanitizedText)) {
+    return attachSecretWarning({
+      type: 'escalate',
+      intakeKind: 'safety_or_human',
+      escalationReason: 'paid_dfs_contest',
+      sanitizedText,
+      hadSecret,
+    });
   }
 
   return attachSecretWarning({

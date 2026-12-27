@@ -42,6 +42,45 @@ describe('postGuard', () => {
     expect(bxbPromo.reply).toContain('app ထဲက support');
   });
 
+  it('does not corrupt ဝင်ပြီး/လွှဲပြီး/ရောက်ပြီး or အတည်ပြုပြီးရင်', () => {
+    const res = runPostGuard({
+      reply: 'App ထဲ ဝင်ပြီး DFS ရွေးပါ။ ကွိုင် လွှဲပြီး အတည်ပြုပြီးရင် ပွဲထဲ ရောက်ပြီး ကစားနိုင်ပါတယ်',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(res.policyRewritten).toBe(false);
+    expect(res.reply).toContain('ဝင်ပြီး');
+    expect(res.reply).toContain('လွှဲပြီး');
+    expect(res.reply).toContain('ရောက်ပြီး');
+    expect(res.reply).toContain('အတည်ပြုပြီးရင်');
+    expect(res.reply).not.toContain('တယ်း');
+  });
+
+  it('does not wipe multi-sentence DFS replies mentioning BXB and 500 or safe BXB deflections', () => {
+    const multiSentence = runPostGuard({
+      reply: 'BXB အကူအညီကို app ထဲက support မှာ မေးပေးပါ သူငယ်ချင်း။\nDFS မှာ 500 Coin ရရင် ဆုရပါတယ်။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(multiSentence.policyRewritten).toBe(false);
+    expect(multiSentence.reply).toContain('DFS မှာ 500 Coin ရရင် ဆုရပါတယ်။');
+
+    const crossLineWithoutSupport = runPostGuard({
+      reply: 'BXB ကို app ထဲမှာ ကြည့်နိုင်ပါတယ်။\nDFS မှာ 500 Coin ဖြည့်စရာမလိုပါဘူး။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(crossLineWithoutSupport.policyRewritten).toBe(false);
+    expect(crossLineWithoutSupport.reply).toContain('500 Coin');
+
+    const safeBxb = runPostGuard({
+      reply: 'BXB promo မေးခွန်းတွေကို app ထဲက support မှာ မေးပေးပါ သူငယ်ချင်း',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(safeBxb.policyRewritten).toBe(false);
+  });
+
   it('strips Play Store recommendations and enforces emoji caps', () => {
     const play = runPostGuard({
       reply: 'Google Play Store ကနေ ဒေါင်းပါ 😊🎉',

@@ -18,12 +18,14 @@ const TIME_PROMISE_ASCII_RE =
   /\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?)(?:\s*အတွင်း)?/gi;
 const TIME_PROMISE_MY_RE = /[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ)(?:\s*အတွင်း)?/g;
 const MORNING_DEFERRAL_RE = /မနက်မှ/g;
-const CONFIRMATION_PHRASE_RE = /(?:ဝင်ပြီ|လွှဲပြီ|ထည့်ပြီးပြီ|ရောက်ပြီ|အတည်ပြုပြီး)/g;
+const CONFIRMATION_PHRASE_RE =
+  /(?:(?:ဝင်ပြီ|လွှဲပြီ|ရောက်ပြီ)(?!\u1038)|ထည့်ပြီးပြီ|အတည်ပြုပြီး(?!ရင်))/g;
 const PLAY_STORE_RE = /(?:google\s*)?play\s*store|google\s*play/gi;
 const MYANMAR_PHONE_ASCII_RE = /(?<![0-9])(?:\+?95\s*9|09)(?:[-\s]?\d){7,9}/g;
 const MYANMAR_PHONE_MY_RE = /(?<![၀-၉])၀၉(?:[-\s]?[၀-၉]){7,9}/g;
+const BXB_SAFE_DEFLECTION_RE = /app\s*ထဲက\s*support/i;
 const BXB_PROMO_INSTRUCTION_RE =
-  /\bbxb\b[\s\S]*(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ|500|1,?000)|(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ|500|1,?000)[\s\S]*\bbxb\b/i;
+  /(?:\bbxb\b[^\n.!?။]*(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)|(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)[^\n.!?။]*\bbxb\b)/i;
 
 const EMOJI_CLUSTER_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 
@@ -103,7 +105,7 @@ export function runPostGuard(raw: PostGuardInput): PostGuardResult {
   let text = raw.reply ?? '';
   let policyRewritten = false;
 
-  if (BXB_PROMO_INSTRUCTION_RE.test(text)) {
+  if (!BXB_SAFE_DEFLECTION_RE.test(text) && BXB_PROMO_INSTRUCTION_RE.test(text)) {
     text = BXB_SAFE_DEFLECTION;
     policyRewritten = true;
   } else {
