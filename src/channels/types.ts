@@ -18,7 +18,12 @@ export interface InboundMessage {
 export interface ChannelAdapter {
   readonly channel: ChannelType;
   sendText(externalUserId: string, text: string): Promise<void>;
-  forwardMessageToTopic(topicId: number, fromChatId: string, messageId: string): Promise<void>;
+  forwardMessageToTopic(
+    topicId: number,
+    fromChatId: string,
+    messageId: string,
+    options?: { sanitizedCaption?: string; mediaFileId?: string; contentType?: ContentType },
+  ): Promise<void>;
   sendTopicText(topicId: number, text: string): Promise<void>;
   copyAdminMessageToUser(externalUserId: string, adminGroupId: number, messageId: string): Promise<void>;
   createForumTopic(title: string): Promise<number>;

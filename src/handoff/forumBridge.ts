@@ -23,7 +23,8 @@ const TIME_RELATIVE_RE =
 const TIME_CLOCK_RE = /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b|\b\d{1,2}\s*(?:am|pm)\b/i;
 const TIME_MY_DURATION_RE = /[\d၀-၉]+\s*(?:နာရီ|မိနစ်)(?:\s*(?:လောက်|အကြာ|က))?/;
 const LABELED_NAME_RE =
-  /(?:(?<![A-Za-z])(?:bff(?:\s*name|\s*နာမည်)?|username|name|acc(?:ount)?(?:\s*name)?)|နာမည်|အမည်)(?:\s*[:=]\s*|\s+(?:is\s+|က\s*)?|\s*-\s*)([A-Za-z0-9_.\u1000-\u109F]{2,30})/i;
+  /(?:(?:(?<![A-Za-z])(?:bff\s*(?:name|နာမည်)|acc(?:ount)?\s*name|username|name)|နာမည်|အမည်)(?:\s*[:=]\s*|\s+(?:is|က)\s+|\s*-\s*|\s+)|(?<![A-Za-z])(?:bff|acc(?:ount)?)(?:\s*[:=]\s*|\s+(?:is|က)\s+|\s*-\s*))([A-Za-z0-9_.\u1000-\u109F]{2,30})/i;
+const NUMERIC_OR_PHONE_RE = /^[\d\u1040-\u1049_.-]+$/;
 const STANDALONE_USERNAME_RE = /^[A-Za-z][A-Za-z0-9_.]{2,24}$/;
 const ACTION_RE =
   /(?:ကွိုင်|coin|ငွေ|ဖြည့်|deposit|top[\s-]*up|ထုတ်|withdraw|ဘေ|ဖုန်းဘေ|bill|ဆု|prize|လွှဲ|transfer|otp|login|premium|rank|point|အမှတ်|အဆင့်|error|install|apk|ပြေစာ|slip)/i;
@@ -31,6 +32,14 @@ const ACTION_RE =
 const NAME_STOPWORDS = new Set([
   'help',
   'error',
+  'locked',
+  'issue',
+  'problem',
+  'check',
+  'မဝင်လို့',
+  'မှာ',
+  'ကို',
+  'က',
   'deposit',
   'withdraw',
   'coin',
@@ -150,6 +159,7 @@ function extractHandoffPatch(sanitizedText: string, existing: SessionRecord): Ha
     const labeledCandidate = labeled?.[1]?.trim();
     if (
       labeledCandidate &&
+      !NUMERIC_OR_PHONE_RE.test(labeledCandidate) &&
       !NAME_STOPWORDS.has(labeledCandidate.toLowerCase()) &&
       !ACTION_RE.test(labeledCandidate)
     ) {
@@ -228,8 +238,17 @@ export class ForumBridge implements ForumBridgePort {
    * and either collects missing 4-field account intake or enters HUMAN_HANDOFF immediately.
    */
   async escalate(params: EscalationRequest): Promise<void> {
-    const { msg, adapter, session, reason, intakeKind, sanitizedText, extractedInfo, forwardMedia } =
-      params;
+    const {
+      msg,
+      adapter,
+      session,
+      reason,
+      intakeKind,
+      sanitizedText,
+      hadSecret,
+      extractedInfo,
+      forwardMedia,
+    } = params;
 
     const redactedText = safeRedact(sanitizedText);
     const extractedPatch: HandoffIntakePatch = {
@@ -268,7 +287,7 @@ export class ForumBridge implements ForumBridgePort {
     }
 
     if (forwardMedia || isMedia(msg)) {
-      await adapter.forwardMessageToTopic(topicId, msg.externalUserId, msg.messageId);
+      await this.relayMediaToTopic(topicId, msg, adapter, redactedText, hadSecret, false);
     }
 
     if (intakeKind === 'safety_or_human') {
@@ -297,7 +316,7 @@ export class ForumBridge implements ForumBridgePort {
     adapter: ChannelAdapter,
     session: SessionRecord,
     sanitizedText: string,
-    _hadSecret: boolean,
+    hadSecret: boolean,
   ): Promise<void> {
     const reason = session.escalation_reason ?? 'handoff_intake';
     const { topicId } = await this.ensureTopic(session, msg, adapter, reason);
@@ -308,10 +327,15 @@ export class ForumBridge implements ForumBridgePort {
       this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, patch);
     }
 
-    await this.relayUserMessageToTopic(topicId, msg, adapter, redactedText);
+    await this.relayUserMessageToTopic(topicId, msg, adapter, redactedText, hadSecret);
+
+    const afterRelay = this.refreshSession(msg, session);
+    if (afterRelay.mode !== 'COLLECTING_HANDOFF') {
+      return;
+    }
 
     const promptCount = this.repo.incrementHandoffPromptCount(msg.channel, msg.externalUserId);
-    const updated = this.refreshSession(msg, session);
+    const updated = this.refreshSession(msg, afterRelay);
     const missing = getMissingFields(updated);
 
     if (missing.length === 0 || promptCount >= MAX_HANDOFF_PROMPTS) {
@@ -338,12 +362,12 @@ export class ForumBridge implements ForumBridgePort {
     adapter: ChannelAdapter,
     session: SessionRecord,
     sanitizedText: string,
-    _hadSecret: boolean,
+    hadSecret: boolean,
   ): Promise<void> {
     const reason = session.escalation_reason ?? 'human_handoff';
     const { topicId } = await this.ensureTopic(session, msg, adapter, reason);
     const redactedText = safeRedact(sanitizedText);
-    await this.relayUserMessageToTopic(topicId, msg, adapter, redactedText);
+    await this.relayUserMessageToTopic(topicId, msg, adapter, redactedText, hadSecret);
   }
 
   /**
@@ -427,16 +451,49 @@ export class ForumBridge implements ForumBridgePort {
     msg: InboundMessage,
     adapter: ChannelAdapter,
     redactedText: string,
+    hadSecret: boolean,
   ): Promise<void> {
     if (isMedia(msg)) {
-      await adapter.forwardMessageToTopic(topicId, msg.externalUserId, msg.messageId);
-      if (redactedText) {
-        await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${redactedText}`);
-      }
+      await this.relayMediaToTopic(topicId, msg, adapter, redactedText, hadSecret, true);
       return;
     }
 
     await adapter.sendTopicText(topicId, `User: ${redactedText || `[${msg.contentType}]`}`);
+  }
+
+  private async relayMediaToTopic(
+    topicId: number,
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    redactedText: string,
+    hadSecret: boolean,
+    emitCaptionWhenForwarded: boolean,
+  ): Promise<void> {
+    const captionRedaction = redactSensitiveTokens(msg.caption ?? '');
+    const needsSafeForward = hadSecret || captionRedaction.hadSecret;
+    const sanitizedCaption = captionRedaction.sanitized.trim() || redactedText;
+
+    if (needsSafeForward) {
+      if (msg.mediaFileId) {
+        await adapter.forwardMessageToTopic(topicId, msg.externalUserId, msg.messageId, {
+          sanitizedCaption,
+          mediaFileId: msg.mediaFileId,
+          contentType: msg.contentType,
+        });
+        if (emitCaptionWhenForwarded && redactedText && redactedText !== sanitizedCaption) {
+          await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${redactedText}`);
+        }
+      } else {
+        const notice = sanitizedCaption || `[${msg.contentType} withheld: secret detected]`;
+        await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${notice}`);
+      }
+      return;
+    }
+
+    await adapter.forwardMessageToTopic(topicId, msg.externalUserId, msg.messageId);
+    if (emitCaptionWhenForwarded && redactedText) {
+      await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${redactedText}`);
+    }
   }
 
   private refreshSession(msg: InboundMessage, fallback: SessionRecord): SessionRecord {

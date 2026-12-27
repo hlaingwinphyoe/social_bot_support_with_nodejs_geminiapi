@@ -72,7 +72,11 @@ describe('ForumBridge', () => {
     await bridge.handleCollectingReply(photoMsg, adapter, afterEscalate, 'pin [REDACTED] slip', true);
 
     expect(adapter.createForumTopic).toHaveBeenCalledTimes(1);
-    expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '11', '2');
+    expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '11', '2', {
+      sanitizedCaption: 'pin [REDACTED] slip',
+      mediaFileId: 'p1',
+      contentType: 'photo',
+    });
     const afterPhoto = repo.getOrCreateSession('telegram', '11', null, 'Mg');
     expect(afterPhoto.mode).toBe('COLLECTING_HANDOFF');
     expect(afterPhoto.active_topic_id).toBe(888);
@@ -324,6 +328,213 @@ describe('ForumBridge', () => {
     expect(after.mode).toBe('HUMAN_HANDOFF');
     expect(after.active_topic_id).toBe(888);
     expect(after.escalation_reason).toBe('deposit_missing');
+    db.close();
+  });
+
+  it('does not overwrite early admin takeover or /resolve during handleCollectingReply relay', async () => {
+    for (const [userId, adminText, expectedMode] of [
+      ['66', 'ကျွန်တော် စစ်ပေးနေပါတယ်', 'HUMAN_HANDOFF'],
+      ['67', '/resolve', 'BOT'],
+    ] as const) {
+      const db = initDatabase(':memory:');
+      const repo = new SessionRepo(db);
+      const adapter = mkAdapter();
+      const bridge = new ForumBridge(repo, -100123);
+
+      const session = repo.getOrCreateSession('telegram', userId, 'u', 'User');
+      await bridge.escalate({
+        session,
+        msg: mkMsg({ externalUserId: userId, username: 'u', firstName: 'User' }),
+        adapter,
+        reason: 'deposit_missing',
+        intakeKind: 'account',
+        sanitizedText: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+        hadSecret: false,
+      });
+
+      const collecting = repo.getOrCreateSession('telegram', userId, null, 'User');
+      expect(collecting.mode).toBe('COLLECTING_HANDOFF');
+      (adapter.sendText as ReturnType<typeof vi.fn>).mockClear();
+      (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+        await bridge.handleAdminTopicMessage(888, 'admin1', '400', adminText, adapter);
+      });
+
+      await bridge.handleCollectingReply(
+        mkMsg({
+          externalUserId: userId,
+          username: 'u',
+          firstName: 'User',
+          text: 'still waiting',
+          messageId: '2',
+        }),
+        adapter,
+        collecting,
+        'still waiting',
+        false,
+      );
+
+      const after = repo.getOrCreateSession('telegram', userId, null, 'User');
+      expect(after.mode).toBe(expectedMode);
+      expect(after.handoff_prompt_count).toBe(0);
+      const sentTexts = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+        String(c[1]),
+      );
+      expect(sentTexts.every((t) => !t.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
+      expect(sentTexts.every((t) => !t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
+      db.close();
+    }
+  });
+
+  it('does not poison handoff_bff_name with generic account status words, particles, or phones', async () => {
+    const negatives = [
+      'account locked',
+      'account issue',
+      'acc မဝင်လို့',
+      'account 09111222333',
+      'bff မှာ error',
+      'account: locked',
+      'bff: problem',
+      'acc: check',
+      'name: 09111222333',
+    ];
+
+    for (let i = 0; i < negatives.length; i += 1) {
+      const phrase = negatives[i]!;
+      const db = initDatabase(':memory:');
+      const repo = new SessionRepo(db);
+      const adapter = mkAdapter();
+      const bridge = new ForumBridge(repo, -100123);
+      const userId = `neg${i}`;
+      const session = repo.getOrCreateSession('telegram', userId, null, 'U');
+
+      await bridge.escalate({
+        session,
+        msg: mkMsg({ externalUserId: userId, username: undefined, firstName: 'U', text: phrase }),
+        adapter,
+        reason: 'account_issue',
+        intakeKind: 'account',
+        sanitizedText: phrase,
+        hadSecret: false,
+      });
+
+      const after = repo.getOrCreateSession('telegram', userId, null, 'U');
+      expect(after.handoff_bff_name, `phrase "${phrase}"`).toBeNull();
+      db.close();
+    }
+
+    const positives: Array<[string, string]> = [
+      ['bff: mg_pro', 'mg_pro'],
+      ['account is ko_lin', 'ko_lin'],
+      ['bff-aye15', 'aye15'],
+      ['bff name hla99', 'hla99'],
+      ['နာမည် မောင်မောင်', 'မောင်မောင်'],
+    ];
+
+    for (let i = 0; i < positives.length; i += 1) {
+      const [phrase, expected] = positives[i]!;
+      const db = initDatabase(':memory:');
+      const repo = new SessionRepo(db);
+      const adapter = mkAdapter();
+      const bridge = new ForumBridge(repo, -100123);
+      const userId = `pos${i}`;
+      const session = repo.getOrCreateSession('telegram', userId, null, 'U');
+
+      await bridge.escalate({
+        session,
+        msg: mkMsg({ externalUserId: userId, username: undefined, firstName: 'U', text: phrase }),
+        adapter,
+        reason: 'account_issue',
+        intakeKind: 'account',
+        sanitizedText: phrase,
+        hadSecret: false,
+      });
+
+      const after = repo.getOrCreateSession('telegram', userId, null, 'U');
+      expect(after.handoff_bff_name, `phrase "${phrase}"`).toBe(expected);
+      db.close();
+    }
+  });
+
+  it('suppresses raw media forward when hadSecret has no mediaFileId, passes sanitizedCaption with mediaFileId, and keeps 3-arg call when clean', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '77', 's', 'Su');
+    // Escalation with secret photo and mediaFileId uses sanitizedCaption options
+    await bridge.escalate({
+      session,
+      msg: mkMsg({
+        externalUserId: '77',
+        username: 's',
+        firstName: 'Su',
+        contentType: 'photo',
+        text: '',
+        caption: 'otp 123456 slip',
+        mediaFileId: 'p2',
+        messageId: '20',
+      }),
+      adapter,
+      reason: 'payment_or_prize_pending',
+      intakeKind: 'account',
+      sanitizedText: 'otp [REDACTED] slip',
+      hadSecret: true,
+      forwardMedia: true,
+    });
+    expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '77', '20', {
+      sanitizedCaption: 'otp [REDACTED] slip',
+      mediaFileId: 'p2',
+      contentType: 'photo',
+    });
+
+    // Secret media without mediaFileId skips forwardMessageToTopic and posts redacted notice
+    const collecting = repo.getOrCreateSession('telegram', '77', null, 'Su');
+    (adapter.forwardMessageToTopic as ReturnType<typeof vi.fn>).mockClear();
+    (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockClear();
+    await bridge.handleCollectingReply(
+      mkMsg({
+        externalUserId: '77',
+        username: 's',
+        firstName: 'Su',
+        contentType: 'photo',
+        text: '',
+        caption: 'pin 9999 slip',
+        mediaFileId: undefined,
+        messageId: '21',
+      }),
+      adapter,
+      collecting,
+      'pin [REDACTED] slip',
+      true,
+    );
+    expect(adapter.forwardMessageToTopic).not.toHaveBeenCalled();
+    const topicNotices = (adapter.sendTopicText as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[1]))
+      .join('\n');
+    expect(topicNotices).toContain('pin [REDACTED] slip');
+    expect(topicNotices).not.toContain('9999');
+
+    // Clean photo (hadSecret=false) preserves 3-arg forwardMessageToTopic call
+    const active = repo.getOrCreateSession('telegram', '77', null, 'Su');
+    (adapter.forwardMessageToTopic as ReturnType<typeof vi.fn>).mockClear();
+    await bridge.forwardUserMessage(
+      mkMsg({
+        externalUserId: '77',
+        username: 's',
+        firstName: 'Su',
+        contentType: 'photo',
+        text: '',
+        caption: 'coin slip',
+        mediaFileId: 'p3',
+        messageId: '22',
+      }),
+      adapter,
+      active,
+      'coin slip',
+      false,
+    );
+    expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '77', '22');
     db.close();
   });
 });
