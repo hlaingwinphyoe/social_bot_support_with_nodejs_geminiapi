@@ -48,7 +48,7 @@ export interface MessagePipelineOptions {
 const SECRET_SAFETY_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ သူငယ်ချင်း';
 const START_COMMAND_RE = /^\/start(?:\s|$)/i;
 const SAFETY_OR_HUMAN_REASON_RE =
-  /(?:underage|gambling|self[_-]?harm|suicide|human|admin|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty)/i;
+  /(?:underage|under[_\s-]?18|minor|gambling|addict|self[_-]?harm|suicide|distress|scam|fraud|human|admin|staff|agent|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty|llm_escalate)/i;
 
 function sanitizeInboundText(msg: InboundMessage): { sanitizedText: string; hadSecret: boolean } {
   const textRedaction = redactSensitiveTokens(msg.text ?? '');
@@ -59,6 +59,21 @@ function sanitizeInboundText(msg: InboundMessage): { sanitizedText: string; hadS
     .filter((part) => part.length > 0)
     .join('\n');
   return { sanitizedText, hadSecret };
+}
+
+function normalizeHandoffField(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeHandoffInfo(info: KnownHandoffInfo): KnownHandoffInfo {
+  return {
+    bff_name: normalizeHandoffField(info.bff_name),
+    contact: normalizeHandoffField(info.contact),
+    action_summary: normalizeHandoffField(info.action_summary),
+    occurred_at: normalizeHandoffField(info.occurred_at),
+  };
 }
 
 function hasAnyHandoffInfo(info: KnownHandoffInfo): boolean {
@@ -149,11 +164,18 @@ export class MessagePipeline {
 
     if (decision.type === 'direct_reply') {
       const baseReply = decision.reply ?? '';
-      const finalReply = decision.hadSecret
+      const rawReply = decision.hadSecret
         ? baseReply
           ? `${SECRET_SAFETY_REMINDER}\n${baseReply}`
           : SECRET_SAFETY_REMINDER
         : baseReply;
+      const finalReply = decision.hadSecret
+        ? runPostGuard({
+            reply: rawReply,
+            should_escalate: false,
+            is_sensitive_money_or_complaint: true,
+          }).reply
+        : rawReply;
 
       await this.sendAndRecordBotReply(msg, adapter, finalReply, null);
 
@@ -215,34 +237,36 @@ export class MessagePipeline {
       return;
     }
 
-    let latestSession = session;
-    if (hasAnyHandoffInfo(llmOutput.extracted_handoff_info)) {
-      this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
-        bff_name: llmOutput.extracted_handoff_info.bff_name,
-        contact: llmOutput.extracted_handoff_info.contact,
-        action: llmOutput.extracted_handoff_info.action_summary,
-        time: llmOutput.extracted_handoff_info.occurred_at,
-      });
-      latestSession = this.repo.getOrCreateSession(
-        msg.channel,
-        msg.externalUserId,
-        msg.username ?? null,
-        msg.firstName ?? null,
-      );
-    }
-
     const paidContestEscalation = Boolean(
       dfsSnapshot?.isPaidContest &&
         (llmOutput.intent === 'dfs_live' || llmOutput.intent === 'dfs_rules'),
     );
 
     if (llmOutput.should_escalate || paidContestEscalation) {
+      let latestSession = session;
+      const normalizedInfo = normalizeHandoffInfo(llmOutput.extracted_handoff_info);
+      if (hasAnyHandoffInfo(normalizedInfo)) {
+        this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
+          bff_name: normalizedInfo.bff_name,
+          contact: normalizedInfo.contact,
+          action: normalizedInfo.action_summary,
+          time: normalizedInfo.occurred_at,
+        });
+        latestSession = this.repo.getOrCreateSession(
+          msg.channel,
+          msg.externalUserId,
+          msg.username ?? null,
+          msg.firstName ?? null,
+        );
+      }
+
       if (decision.hadSecret) {
         await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
       }
+      const normalizedReason = llmOutput.escalation_reason?.trim() || null;
       const reason = paidContestEscalation
         ? 'paid_dfs_contest'
-        : (llmOutput.escalation_reason ?? 'llm_escalate');
+        : (normalizedReason ?? 'llm_escalate');
       await this.forumBridge.escalate({
         msg,
         adapter,
@@ -251,7 +275,7 @@ export class MessagePipeline {
         intakeKind: resolveIntakeKind(reason),
         sanitizedText: decision.sanitizedText,
         hadSecret: decision.hadSecret,
-        extractedInfo: llmOutput.extracted_handoff_info,
+        extractedInfo: normalizedInfo,
       });
       return;
     }
@@ -272,7 +296,7 @@ export class MessagePipeline {
       await this.forumBridge.escalate({
         msg,
         adapter,
-        session: latestSession,
+        session,
         reason: 'gemini_empty_reply',
         intakeKind: 'safety_or_human',
         sanitizedText: decision.sanitizedText,

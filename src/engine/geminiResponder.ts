@@ -95,22 +95,22 @@ function buildSnapshotGuidance(dfs: DfsLiveSnapshot | null): string {
     );
   }
 
-  if (dfs.useKbPrizeFallback && !dfs.isPaidContest) {
-    lines.push(
-      '- Live prizeTiers is empty (useKbPrizeFallback = true). Use the KB Section 6 default Free DFS prizes (500 / 300 / 200★, +0.5★ per match / 5★ at 10) instead of inventing prize amounts.',
-    );
-  }
-
   if (dfs.isPaidContest) {
     lines.push(
       '- Today\'s DFS contest is a PAID / Coin contest (isPaidContest = true), which is out of v1 auto-answer scope. If the user asks about today\'s contest, entry fee, fixtures, or prizes (dfs_live or dfs_rules), set should_escalate = true, escalation_reason = "paid_dfs_contest", and is_sensitive_money_or_complaint = true.',
     );
   }
 
-  if (lines.length === 0) {
+  if (!dfs.isStale && !dfs.isPaidContest) {
     lines.push(
       '- Live DFS data is fresh for a Free contest. Prefer live contest/fixtures/prizeTiers/starPerPrediction values and pre-formatted Asia/Yangon timestamps directly without recalculating timezones.',
     );
+
+    if (dfs.useKbPrizeFallback) {
+      lines.push(
+        '- Live prizeTiers is empty (useKbPrizeFallback = true). Use the KB Section 6 default Free DFS rank prizes (500 / 300 / 200★) to replace empty prizeTiers; live starPerPrediction / starRewardTargetCount still take precedence when non-null (fall back to +0.5★ per match / 5★ at 10 only if null).',
+      );
+    }
   }
 
   return lines.join('\n');

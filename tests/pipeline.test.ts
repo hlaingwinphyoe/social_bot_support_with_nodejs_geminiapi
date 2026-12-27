@@ -350,4 +350,153 @@ describe('MessagePipeline', () => {
     );
     db.close();
   });
+
+  it('strips emojis from /start greeting when message also contains a secret', async () => {
+    const { db, repo, adapter, pipeline } = createTestHarness();
+
+    await pipeline.handleInbound(
+      makeMsg({ text: '/start OTP 123456', messageId: '1' }),
+      adapter,
+    );
+
+    expect(adapter.sendText).toHaveBeenCalledOnce();
+    const sentText = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as string;
+    expect(sentText).toContain(SECRET_REMINDER);
+    expect(sentText).not.toContain('⚽');
+    expect(sentText).not.toContain('123456');
+    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
+    const saved = repo.getRecentMessages('telegram', '500', 5);
+    expect(saved.map((m) => m.text_sanitized).join(' ')).not.toContain('123456');
+    db.close();
+  });
+
+  it('does not merge extracted_handoff_info on non-escalating BOT turns and trims whitespace on escalating turns', async () => {
+    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const mergeSpy = vi.spyOn(repo, 'mergeHandoffInfo');
+
+    gemini.generateReply
+      .mockResolvedValueOnce({
+        reply: 'DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ်',
+        intent: 'dfs_rules',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: false,
+        extracted_handoff_info: {
+          bff_name: 'Unrelated Name',
+          contact: '09999999999',
+          action_summary: 'casual chat',
+          occurred_at: 'yesterday',
+        },
+      })
+      .mockResolvedValueOnce({
+        reply: 'Admin အဖွဲ့ဆီ လွှဲပေးပါမယ်',
+        intent: 'escalate',
+        should_escalate: true,
+        escalation_reason: 'payment_or_prize_pending',
+        is_sensitive_money_or_complaint: true,
+        extracted_handoff_info: {
+          bff_name: '   ',
+          contact: '\t\n',
+          action_summary: '   ',
+          occurred_at: ' ',
+        },
+      })
+      .mockResolvedValueOnce({
+        reply: 'Admin အဖွဲ့ဆီ လွှဲပေးပါမယ်',
+        intent: 'escalate',
+        should_escalate: true,
+        escalation_reason: 'payment_or_prize_pending',
+        is_sensitive_money_or_complaint: true,
+        extracted_handoff_info: {
+          bff_name: '  Su Su  ',
+          contact: '   ',
+          action_summary: '  coin deposit  ',
+          occurred_at: null,
+        },
+      });
+
+    await pipeline.handleInbound(makeMsg({ text: 'DFS အကြောင်း', messageId: '1' }), adapter);
+    expect(mergeSpy).not.toHaveBeenCalled();
+    const afterNonEscalate = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    expect(afterNonEscalate.handoff_bff_name).toBeNull();
+    expect(afterNonEscalate.handoff_contact).toBeNull();
+    expect(afterNonEscalate.handoff_action).toBeNull();
+    expect(afterNonEscalate.handoff_time).toBeNull();
+
+    await pipeline.handleInbound(makeMsg({ text: 'ငွေကိစ္စ', messageId: '2' }), adapter);
+    expect(mergeSpy).not.toHaveBeenCalled();
+    expect(bridge.escalate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extractedInfo: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      }),
+    );
+
+    await pipeline.handleInbound(makeMsg({ text: 'Su Su ကိစ္စ', messageId: '3' }), adapter);
+    expect(mergeSpy).toHaveBeenCalledOnce();
+    const afterEscalate = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    expect(afterEscalate.handoff_bff_name).toBe('Su Su');
+    expect(afterEscalate.handoff_contact).toBeNull();
+    expect(afterEscalate.handoff_action).toBe('coin deposit');
+    expect(afterEscalate.handoff_time).toBeNull();
+    expect(bridge.escalate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extractedInfo: {
+          bff_name: 'Su Su',
+          contact: null,
+          action_summary: 'coin deposit',
+          occurred_at: null,
+        },
+      }),
+    );
+    db.close();
+  });
+
+  it('classifies safety-adjacent, human-adjacent, null, and blank escalation reasons as safety_or_human', async () => {
+    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    const reasons: Array<string | null> = [
+      'under_18',
+      'minor',
+      'addiction',
+      'scam',
+      'fraud',
+      'distress',
+      'staff',
+      'agent',
+      null,
+      '   ',
+    ];
+
+    for (let i = 0; i < reasons.length; i += 1) {
+      gemini.generateReply.mockResolvedValueOnce({
+        reply: 'အက်မင်နဲ့ ချိတ်ပေးပါမယ်',
+        intent: 'escalate',
+        should_escalate: true,
+        escalation_reason: reasons[i],
+        is_sensitive_money_or_complaint: true,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      });
+
+      await pipeline.handleInbound(
+        makeMsg({ text: `ကိစ္စ ${i}`, messageId: String(i + 1) }),
+        adapter,
+      );
+      expect(bridge.escalate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          reason: reasons[i]?.trim() || 'llm_escalate',
+          intakeKind: 'safety_or_human',
+        }),
+      );
+    }
+    db.close();
+  });
 });

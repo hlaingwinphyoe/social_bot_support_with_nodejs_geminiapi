@@ -139,15 +139,21 @@ describe('GeminiResponder', () => {
     expect(paidCallArg.config.systemInstruction).toContain('STALE');
     expect(paidCallArg.config.systemInstruction).toContain('paid_dfs_contest');
     expect(paidCallArg.config.systemInstruction).not.toContain('500 / 300 / 200');
+    expect(paidCallArg.config.systemInstruction).not.toContain('Asia/Yangon');
     expect(paidCallArg.config.systemInstruction).toContain('7, 8, 10');
     expect(paidCallArg.config.systemInstruction).not.toContain('Introduce yourself as "လုံးလုံး (bot)"');
     expect(paidCallArg.contents).toContain('Su Su');
+    expect(paidCallArg.contents).not.toContain('Daily Free Contest');
+    expect(paidCallArg.contents).not.toContain('Arsenal');
+    expect(paidCallArg.contents).not.toContain('"contest"');
+    expect(paidCallArg.contents).not.toContain('"fixtures"');
 
     await responder.generateReply({
-      userMessage: 'ဆုကြေး ဘယ်လောက်လဲ',
+      userMessage: 'ဒီနေ့ ပွဲစဉ်တွေ ပြပေး',
       kbMarkdown: '## 6. DFS',
       dfsSnapshot: {
         ...baseSnapshot,
+        isStale: true,
         isPaidContest: false,
         useKbPrizeFallback: true,
         prizeTiers: [],
@@ -156,8 +162,36 @@ describe('GeminiResponder', () => {
       needsBotDisclosure: false,
     });
 
-    const freeFallbackArg = generateContent.mock.calls[1]?.[0];
+    const staleFreeArg = generateContent.mock.calls[1]?.[0];
+    expect(staleFreeArg.config.systemInstruction).toContain('STALE');
+    expect(staleFreeArg.config.systemInstruction).not.toContain('500 / 300 / 200');
+    expect(staleFreeArg.config.systemInstruction).not.toContain('Asia/Yangon');
+    expect(staleFreeArg.contents).not.toContain('Daily Free Contest');
+    expect(staleFreeArg.contents).not.toContain('Arsenal');
+    expect(staleFreeArg.contents).not.toContain('"contest"');
+    expect(staleFreeArg.contents).not.toContain('"fixtures"');
+
+    await responder.generateReply({
+      userMessage: 'ဆုကြေး ဘယ်လောက်လဲ',
+      kbMarkdown: '## 6. DFS',
+      dfsSnapshot: {
+        ...baseSnapshot,
+        isStale: false,
+        isPaidContest: false,
+        useKbPrizeFallback: true,
+        prizeTiers: [],
+      },
+      history: [],
+      needsBotDisclosure: false,
+    });
+
+    const freeFallbackArg = generateContent.mock.calls[2]?.[0];
     expect(freeFallbackArg.config.systemInstruction).toContain('500 / 300 / 200');
+    expect(freeFallbackArg.config.systemInstruction).toContain('Asia/Yangon');
+    expect(freeFallbackArg.config.systemInstruction).toContain('starPerPrediction');
+    expect(freeFallbackArg.config.systemInstruction).toContain('starRewardTargetCount');
+    expect(freeFallbackArg.config.systemInstruction).toContain('empty prizeTiers');
+    expect(freeFallbackArg.config.systemInstruction).toContain('only if null');
   });
 
   it('throws on invalid JSON so pipeline can safely escalate', async () => {
