@@ -16,7 +16,7 @@ const mkMsg = (overrides: Partial<InboundMessage> = {}): InboundMessage => ({
 describe('UserQueue', () => {
   it('coalesces rapid text bursts per user into one merged turn', async () => {
     const queue = new UserQueue(40);
-    const handler = vi.fn(async () => {});
+    const handler = vi.fn(async (_msg: InboundMessage) => {});
 
     queue.enqueue(mkMsg({ text: 'ဟယ်လို', messageId: '1' }), handler);
     queue.enqueue(mkMsg({ text: 'ကွိုင်', messageId: '2' }), handler);
@@ -24,8 +24,8 @@ describe('UserQueue', () => {
 
     await new Promise((r) => setTimeout(r, 90));
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(handler.mock.calls[0]?.[0].text).toBe('ဟယ်လို\nကွိုင်\nမဝင်သေး');
-    expect(handler.mock.calls[0]?.[0].messageId).toBe('3');
+    expect(handler.mock.calls[0]![0].text).toBe('ဟယ်လို\nကွိုင်\nမဝင်သေး');
+    expect(handler.mock.calls[0]![0].messageId).toBe('3');
   });
 
   it('flushes buffered text immediately before non-text or /start and preserves order', async () => {

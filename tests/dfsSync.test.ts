@@ -239,4 +239,33 @@ describe('DfsSync', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('treats empty {} or missing-id /get-latest-contest payloads as null contest', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dfs-empty-'));
+    try {
+      const snapshotPath = join(dir, 'dfs-live.json');
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/get-latest-contest')) {
+          return new Response(JSON.stringify({ data: {} }));
+        }
+        return new Response(JSON.stringify({ data: [] }));
+      });
+
+      const sync = new DfsSync({
+        baseUrl: 'http://api.test/api',
+        snapshotPath,
+        intervalMs: 300000,
+        staleAfterMs: 3600000,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+
+      const snap = await sync.syncOnce();
+      expect(snap?.contest).toBeNull();
+      expect(snap?.fixtures).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/contest-fixtures'), expect.anything());
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/prize-tiers'), expect.anything());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

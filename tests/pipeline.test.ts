@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { initDatabase } from '../src/state/db.js';
 import { SessionRepo } from '../src/state/sessionRepo.js';
 import { MessagePipeline } from '../src/engine/pipeline.js';
+import { SECRET_SAFETY_REMINDER } from '../src/engine/preGuard.js';
 import type { ChannelAdapter, InboundMessage } from '../src/channels/types.js';
 import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
 
-const SECRET_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ သူငယ်ချင်း';
+const SECRET_REMINDER = SECRET_SAFETY_REMINDER;
 
 function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
   const db = initDatabase(':memory:');
@@ -542,6 +543,56 @@ describe('MessagePipeline', () => {
         }),
       );
     }
+    db.close();
+  });
+
+  it('preserves SECRET_SAFETY_REMINDER when postGuard rewrites a BXB promo reply and enforces 4-line / 450-char caps', async () => {
+    const { db, adapter, gemini, pipeline } = createTestHarness();
+    gemini.generateReply
+      .mockResolvedValueOnce({
+        reply: 'BXB မြန်မာကြေး → Promotion Active → 500 ကျပ် ⚽',
+        intent: 'unknown',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: false,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        reply: ['Line 1', 'Line 2', 'Line 3', 'Line 4'].join('\n'),
+        intent: 'dfs_rules',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: false,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      });
+
+    await pipeline.handleInbound(
+      makeMsg({ text: 'DFS မေးချင်တယ် OTP 482910', messageId: '1' }),
+      adapter,
+    );
+    const bxbReply = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as string;
+    expect(bxbReply).toContain(SECRET_REMINDER);
+    expect(bxbReply).toContain('app ထဲက support');
+    expect(bxbReply).not.toContain('⚽');
+
+    await pipeline.handleInbound(
+      makeMsg({ text: 'DFS နောက်တစ်ခု OTP 112233', messageId: '2' }),
+      adapter,
+    );
+    const cappedReply = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[1]?.[1] as string;
+    expect(cappedReply.startsWith(SECRET_REMINDER)).toBe(true);
+    expect(cappedReply.split('\n').length).toBeLessThanOrEqual(4);
+    expect(cappedReply.length).toBeLessThanOrEqual(450);
     db.close();
   });
 });

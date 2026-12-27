@@ -195,7 +195,10 @@ export class DfsSync {
     try {
       const latestPayload = await this.fetchJson(`${this.baseUrl}/get-latest-contest`);
       const rawContest = unwrapData(latestPayload);
-      const contest = isPlainObject(rawContest) ? normalizeContest(rawContest) : null;
+      const contest =
+        isPlainObject(rawContest) && toNumberOrNull(rawContest.id) !== null
+          ? normalizeContest(rawContest)
+          : null;
 
       const [fixturesPayload, prizeTiersPayload, schedulePayload, onboardingPayload] =
         await Promise.all([

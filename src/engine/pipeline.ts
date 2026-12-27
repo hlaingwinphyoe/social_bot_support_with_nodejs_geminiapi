@@ -3,8 +3,12 @@ import type { DfsSync } from '../knowledge/dfsSync.js';
 import type { KbLoader } from '../knowledge/kbLoader.js';
 import type { SessionRecord, SessionRepo } from '../state/sessionRepo.js';
 import type { GeminiResponder, KnownHandoffInfo } from './geminiResponder.js';
-import { runPostGuard } from './postGuard.js';
-import { redactSensitiveTokens, runPreGuard } from './preGuard.js';
+import { enforceLengthAndLines, runPostGuard } from './postGuard.js';
+import {
+  redactSensitiveTokens,
+  runPreGuard,
+  SECRET_SAFETY_REMINDER,
+} from './preGuard.js';
 
 export interface EscalationRequest {
   msg: InboundMessage;
@@ -45,7 +49,6 @@ export interface MessagePipelineOptions {
   onError?: (err: unknown) => void;
 }
 
-const SECRET_SAFETY_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ သူငယ်ချင်း';
 const START_COMMAND_RE = /^\/start(?:\s|$)/i;
 const SAFETY_OR_HUMAN_REASON_RE =
   /(?:underage|under[_\s-]?18|minor|gambling|addict|self[_-]?harm|suicide|distress|scam|fraud|human|admin|staff|agent|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty|llm_escalate)/i;
@@ -172,18 +175,19 @@ export class MessagePipeline {
 
     if (decision.type === 'direct_reply') {
       const baseReply = decision.reply ?? '';
-      const rawReply = decision.hadSecret
-        ? baseReply
-          ? `${SECRET_SAFETY_REMINDER}\n${baseReply}`
-          : SECRET_SAFETY_REMINDER
-        : baseReply;
-      const finalReply = decision.hadSecret
+      const guardedBase = decision.hadSecret
         ? runPostGuard({
-            reply: rawReply,
+            reply: baseReply,
             should_escalate: false,
             is_sensitive_money_or_complaint: true,
           }).reply
-        : rawReply;
+        : baseReply;
+      const finalReply =
+        decision.hadSecret && !guardedBase.includes(SECRET_SAFETY_REMINDER)
+          ? enforceLengthAndLines(
+              guardedBase ? `${SECRET_SAFETY_REMINDER}\n${guardedBase}` : SECRET_SAFETY_REMINDER,
+            ).text
+          : guardedBase;
 
       await this.sendAndRecordBotReply(msg, adapter, finalReply, null);
 
@@ -288,19 +292,17 @@ export class MessagePipeline {
       return;
     }
 
-    const rawReply =
-      decision.hadSecret && !llmOutput.reply.includes(SECRET_SAFETY_REMINDER)
-        ? `${SECRET_SAFETY_REMINDER}\n${llmOutput.reply}`
-        : llmOutput.reply;
-
     const guarded = runPostGuard({
-      reply: rawReply,
+      reply: llmOutput.reply,
       should_escalate: false,
       is_sensitive_money_or_complaint:
         llmOutput.is_sensitive_money_or_complaint || decision.hadSecret,
     });
 
     if (!guarded.reply.trim()) {
+      if (decision.hadSecret) {
+        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+      }
       await this.forumBridge.escalate({
         msg,
         adapter,
@@ -313,7 +315,12 @@ export class MessagePipeline {
       return;
     }
 
-    await this.sendAndRecordBotReply(msg, adapter, guarded.reply, llmOutput.intent);
+    const finalReply =
+      decision.hadSecret && !guarded.reply.includes(SECRET_SAFETY_REMINDER)
+        ? enforceLengthAndLines(`${SECRET_SAFETY_REMINDER}\n${guarded.reply}`).text
+        : guarded.reply;
+
+    await this.sendAndRecordBotReply(msg, adapter, finalReply, llmOutput.intent);
 
     if (session.disclosed_bot === 0) {
       this.repo.markDisclosed(msg.channel, msg.externalUserId);

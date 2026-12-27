@@ -12,7 +12,7 @@ export interface PreGuardDecision {
   hadSecret: boolean;
 }
 
-const SECRET_WARNING =
+export const SECRET_SAFETY_REMINDER =
   'လုံခြုံရေးအတွက် OTP / PIN / Password တွေကို Chat ထဲမှာ မပို့ပါနဲ့ သူငယ်ချင်း။';
 
 const START_GREETING =
@@ -31,9 +31,9 @@ const OUT_OF_SCOPE_DEFLECTION =
   "လုံးလုံးက လောလောဆယ် နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ (DFS) နဲ့ app အခြေခံမေးခွန်းတွေကိုပဲ ဖြေပေးနေပါတယ် သူငယ်ချင်း — အက်မင်နဲ့ ပြောချင်ရင် 'admin' လို့ ရေးပို့ပေးပါ";
 
 const KEYWORD_THEN_CODE_RE =
-  /((?:(?<![A-Za-z])(?:otp|pin|passcode|password)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\d\u1040-\u1049]{0,12})([\d\u1040-\u1049]{4,8})/gi;
+  /((?:(?<![A-Za-z])(?:otp|pin|passcode|password|pw)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\d\u1040-\u1049]{0,12})([\d\u1040-\u1049](?:[-\s]?[\d\u1040-\u1049]){3,7})(?![\d\u1040-\u1049])/gi;
 const CODE_THEN_KEYWORD_RE =
-  /(?<![\d\u1040-\u1049])([\d\u1040-\u1049]{4,8})(\s*(?:က\s*)?(?:(?<![A-Za-z])(?:otp|pin|passcode)(?![A-Za-z])|ကုဒ်))/gi;
+  /(?<![\d\u1040-\u1049])([\d\u1040-\u1049](?:[-\s]?[\d\u1040-\u1049]){3,7})(\s*(?:က\s*)?(?:(?<![A-Za-z])(?:otp|pin|passcode|password|pw)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်))/gi;
 const PASSWORD_ASSIGN_RE =
   /((?:(?<![A-Za-z])(?:password|passcode|pw)(?![A-Za-z])|လျှို့ဝှက်နံပါတ်)\s*(?::|=|is)\s*)([A-Za-z0-9!@#$%^&*._-]{4,})/gi;
 const PASSWORD_SPACE_TOKEN_RE =
@@ -108,39 +108,69 @@ const DFS_ONLY_MENTION_RE = /(?:dfs|နေ့စဉ်)/i;
 const STRICT_WEEKLY_RE =
   /(?:fantaxi|ဖန်တစီ|အပတ်စဉ်|ရာသီကုန်|weekly|\bfpl\b|game\s*week|\bgw\s*\d*\b)/i;
 
-/**
- * Masks unsolicited OTP, PIN, and password tokens before logging or forwarding to an LLM.
- */
-export function redactSensitiveTokens(text: string): { sanitized: string; hadSecret: boolean } {
+function applySecretRedaction(text: string): {
+  sanitized: string;
+  hadSecret: boolean;
+  secrets: string[];
+} {
   if (!text) {
-    return { sanitized: '', hadSecret: false };
+    return { sanitized: '', hadSecret: false, secrets: [] };
   }
 
   let hadSecret = false;
+  const secrets: string[] = [];
   let sanitized = text.replace(PASSWORD_ASSIGN_RE, (full, prefix: string, token: string) => {
     if (SAFE_PASSWORD_WORDS.has(token.toLowerCase())) {
       return full;
     }
     hadSecret = true;
+    secrets.push(token);
     return `${prefix}[REDACTED]`;
   });
 
-  sanitized = sanitized.replace(PASSWORD_SPACE_TOKEN_RE, (_m, prefix: string) => {
+  sanitized = sanitized.replace(
+    PASSWORD_SPACE_TOKEN_RE,
+    (full, prefix: string, token: string, offset: number, source: string) => {
+      if (
+        /^[\d\u1040-\u1049]+$/.test(token) &&
+        /^[\s-][\d\u1040-\u1049]/.test(source.slice(offset + full.length))
+      ) {
+        return full;
+      }
+      hadSecret = true;
+      secrets.push(token);
+      return `${prefix}[REDACTED]`;
+    },
+  );
+
+  sanitized = sanitized.replace(KEYWORD_THEN_CODE_RE, (_m, prefix: string, token: string) => {
     hadSecret = true;
+    secrets.push(token);
     return `${prefix}[REDACTED]`;
   });
 
-  sanitized = sanitized.replace(KEYWORD_THEN_CODE_RE, (_m, prefix: string) => {
+  sanitized = sanitized.replace(CODE_THEN_KEYWORD_RE, (_m, token: string, suffix: string) => {
     hadSecret = true;
-    return `${prefix}[REDACTED]`;
-  });
-
-  sanitized = sanitized.replace(CODE_THEN_KEYWORD_RE, (_m, _code: string, suffix: string) => {
-    hadSecret = true;
+    secrets.push(token);
     return `[REDACTED]${suffix}`;
   });
 
+  return { sanitized, hadSecret, secrets };
+}
+
+/**
+ * Masks unsolicited OTP, PIN, and password tokens before logging or forwarding to an LLM.
+ */
+export function redactSensitiveTokens(text: string): { sanitized: string; hadSecret: boolean } {
+  const { sanitized, hadSecret } = applySecretRedaction(text);
   return { sanitized, hadSecret };
+}
+
+/**
+ * Extracts raw OTP, PIN, and password tokens detected by the same redaction rules.
+ */
+export function extractSecretTokens(text: string): string[] {
+  return applySecretRedaction(text).secrets;
 }
 
 function matchPatternReason(
@@ -161,7 +191,7 @@ function attachSecretWarning(decision: PreGuardDecision): PreGuardDecision {
   }
   return {
     ...decision,
-    reply: decision.reply ? `${SECRET_WARNING}\n${decision.reply}` : SECRET_WARNING,
+    reply: decision.reply ? `${SECRET_SAFETY_REMINDER}\n${decision.reply}` : SECRET_SAFETY_REMINDER,
   };
 }
 

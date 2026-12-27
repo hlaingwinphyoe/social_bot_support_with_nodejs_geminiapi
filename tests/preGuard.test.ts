@@ -314,6 +314,37 @@ describe('preGuard', () => {
     expect(fantaxiPaid.reply).toContain('DFS');
   });
 
+  it('redacts split OTP/PIN digit sequences and reversed password/pw/Burmese keyword forms without masking standalone phones', () => {
+    const splitOtp = redactSensitiveTokens('OTP 482 910 ရပြီ otp 12-34-56');
+    expect(splitOtp.hadSecret).toBe(true);
+    expect(splitOtp.sanitized).not.toContain('482 910');
+    expect(splitOtp.sanitized).not.toContain('12-34-56');
+
+    const splitPinMy = redactSensitiveTokens('ကုဒ် ၁၂ ၃၄ ၅၆ ပါ');
+    expect(splitPinMy.hadSecret).toBe(true);
+    expect(splitPinMy.sanitized).not.toContain('၁၂ ၃၄ ၅၆');
+
+    const pwKeyword = redactSensitiveTokens('pw 4829 pw 1234 56');
+    expect(pwKeyword.hadSecret).toBe(true);
+    expect(pwKeyword.sanitized).toBe('pw [REDACTED] pw [REDACTED]');
+
+    const reversedForms = redactSensitiveTokens('482910 password 9988 pw ၁၂၃၄ လျှို့ဝှက်နံပါတ် 12-34-56 otp');
+    expect(reversedForms.hadSecret).toBe(true);
+    expect(reversedForms.sanitized).not.toContain('482910');
+    expect(reversedForms.sanitized).not.toContain('9988');
+    expect(reversedForms.sanitized).not.toContain('၁၂၃၄');
+    expect(reversedForms.sanitized).not.toContain('12-34-56');
+
+    const standalonePhone = redactSensitiveTokens('ဖုန်း 09123456789 ကို ဆက်ပေးပါ');
+    expect(standalonePhone.hadSecret).toBe(false);
+    expect(standalonePhone.sanitized).toContain('09123456789');
+
+    const otpThenPhone = redactSensitiveTokens('OTP 482910 09123456789');
+    expect(otpThenPhone.hadSecret).toBe(true);
+    expect(otpThenPhone.sanitized).not.toContain('482910');
+    expect(otpThenPhone.sanitized).toContain('09123456789');
+  });
+
   it('attaches OTP/PIN safety warning when hadSecret is true on needs_llm or escalate', () => {
     const res = runPreGuard(mkMsg({ text: 'DFS ဘယ်လိုဆော့ရမလဲ OTP 482910' }), baseSession, null);
     expect(res.type).toBe('needs_llm');

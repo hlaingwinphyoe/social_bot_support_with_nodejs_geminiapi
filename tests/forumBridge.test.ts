@@ -537,4 +537,144 @@ describe('ForumBridge', () => {
     expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '77', '22');
     db.close();
   });
+
+  it('sends TICKET_RESOLVED_REPLY and records bot messages even when closeForumTopic throws', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    (adapter.closeForumTopic as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('TOPIC_CLOSED'),
+    );
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '88', 'n', 'N');
+    await bridge.escalate({
+      session,
+      msg: mkMsg({ externalUserId: '88', username: 'n', firstName: 'N', text: 'admin' }),
+      adapter,
+      reason: 'human_requested',
+      intakeKind: 'safety_or_human',
+      sanitizedText: 'admin',
+      hadSecret: false,
+    });
+
+    await bridge.handleAdminTopicMessage(888, 'admin1', '500', '/resolve', adapter);
+
+    expect(warnSpy).toHaveBeenCalled();
+    expect(adapter.sendText).toHaveBeenLastCalledWith('88', expect.stringContaining('ဖြေရှင်းပြီးပါပြီ'));
+    const botMessages = repo
+      .getRecentMessages('telegram', '88', 20)
+      .filter((m) => m.role === 'bot')
+      .map((m) => m.text_sanitized);
+    expect(botMessages.some((t) => t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
+    expect(botMessages.some((t) => t.includes('ဖြေရှင်းပြီးပါပြီ'))).toBe(true);
+    warnSpy.mockRestore();
+    db.close();
+  });
+
+  it('truncates long topic relay messages safely without splitting surrogate pairs and clips topic title to 128 chars', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const longName = '⚽'.repeat(100);
+    const session = repo.getOrCreateSession('telegram', '90', 'long', longName);
+    const burstText = 'က'.repeat(3000) + '😀'.repeat(1000);
+    await bridge.escalate({
+      session,
+      msg: mkMsg({ externalUserId: '90', username: 'long', firstName: longName, text: burstText }),
+      adapter,
+      reason: 'human_requested',
+      intakeKind: 'safety_or_human',
+      sanitizedText: burstText,
+      hadSecret: false,
+    });
+
+    const createdTitle = (adapter.createForumTopic as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(createdTitle.length).toBeLessThanOrEqual(128);
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(createdTitle)).toBe(false);
+
+    const active = repo.getOrCreateSession('telegram', '90', null, longName);
+    await bridge.forwardUserMessage(
+      mkMsg({ externalUserId: '90', username: 'long', firstName: longName, text: burstText, messageId: '2' }),
+      adapter,
+      active,
+      burstText,
+      false,
+    );
+
+    for (const call of (adapter.sendTopicText as ReturnType<typeof vi.fn>).mock.calls) {
+      const text = String(call[1]);
+      expect(text.length).toBeLessThanOrEqual(4000);
+      expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)).toBe(false);
+    }
+    db.close();
+  });
+
+  it('does not resurrect a ticket resolved or taken over during async escalate() topic posting', async () => {
+    for (const [userId, adminText, expectedMode] of [
+      ['91', '/resolve', 'BOT'],
+      ['92', 'ကျွန်တော် စစ်ပေးနေပါတယ်', 'HUMAN_HANDOFF'],
+    ] as const) {
+      const db = initDatabase(':memory:');
+      const repo = new SessionRepo(db);
+      const adapter = mkAdapter();
+      const bridge = new ForumBridge(repo, -100123);
+
+      const session = repo.getOrCreateSession('telegram', userId, 'r', 'Race');
+      (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+        await bridge.handleAdminTopicMessage(888, 'admin1', '600', adminText, adapter);
+      });
+
+      await bridge.escalate({
+        session,
+        msg: mkMsg({ externalUserId: userId, username: 'r', firstName: 'Race' }),
+        adapter,
+        reason: 'deposit_missing',
+        intakeKind: 'account',
+        sanitizedText: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+        hadSecret: false,
+      });
+
+      const after = repo.getOrCreateSession('telegram', userId, null, 'Race');
+      expect(after.mode).toBe(expectedMode);
+      const sentTexts = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+        String(c[1]),
+      );
+      expect(sentTexts.every((t) => !t.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
+      expect(sentTexts.every((t) => !t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
+      db.close();
+    }
+  });
+
+  it('extracts +95-9 dashed phone numbers and prefers open ticket topic id over stale session topic id', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '93', 'p', 'Phone');
+    repo.createTicket('telegram', '93', 777, 'deposit_missing');
+    repo.updateMode('telegram', '93', 'BOT', 555, null);
+    const staleSession = repo.getOrCreateSession('telegram', '93', null, 'Phone');
+
+    await bridge.escalate({
+      session: staleSession,
+      msg: mkMsg({ externalUserId: '93', username: 'p', firstName: 'Phone', text: '+95-9-123-456-789' }),
+      adapter,
+      reason: 'deposit_missing',
+      intakeKind: 'account',
+      sanitizedText: '+95-9-123-456-789',
+      hadSecret: false,
+    });
+
+    expect(adapter.sendTopicText).toHaveBeenCalledWith(777, expect.any(String));
+    const after = repo.getOrCreateSession('telegram', '93', null, 'Phone');
+    expect(after.handoff_contact).toBe('+95-9-123-456-789');
+    const botMsgs = repo.getRecentMessages('telegram', '93', 10).filter((m) => m.role === 'bot');
+    expect(botMsgs.some((m) => m.text_sanitized.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
+    db.close();
+  });
 });

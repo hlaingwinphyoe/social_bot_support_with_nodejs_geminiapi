@@ -68,7 +68,11 @@ const makeHistory = (count: number): MessageRecord[] =>
 
 describe('GeminiResponder', () => {
   it('parses valid structured JSON and sends expected config and schema', async () => {
-    const generateContent = vi.fn(async () => ({
+    const generateContent = vi.fn(async (_req: {
+      model: string;
+      config: Record<string, unknown>;
+      contents: string;
+    }) => ({
       text: JSON.stringify(validPayload),
     }));
     const responder = new GeminiResponder({
@@ -87,7 +91,7 @@ describe('GeminiResponder', () => {
 
     expect(out).toEqual(GeminiOutputSchema.parse(validPayload));
     expect(generateContent).toHaveBeenCalledOnce();
-    const callArg = generateContent.mock.calls[0]?.[0];
+    const callArg = generateContent.mock.calls[0]![0];
     expect(callArg.model).toBe('gemini-2.5-flash');
     expect(callArg.config.temperature).toBe(0.15);
     expect(callArg.config.responseMimeType).toBe('application/json');
@@ -120,7 +124,11 @@ describe('GeminiResponder', () => {
   });
 
   it('includes stale, prize fallback, paid contest, and out-of-scope rules in system prompt', async () => {
-    const generateContent = vi.fn(async () => ({
+    const generateContent = vi.fn(async (_req: {
+      model: string;
+      config: Record<string, unknown>;
+      contents: string;
+    }) => ({
       text: JSON.stringify(validPayload),
     }));
     const responder = new GeminiResponder({
@@ -150,7 +158,7 @@ describe('GeminiResponder', () => {
       },
     });
 
-    const paidCallArg = generateContent.mock.calls[0]?.[0];
+    const paidCallArg = generateContent.mock.calls[0]![0];
     expect(paidCallArg.config.systemInstruction).toContain('STALE');
     expect(paidCallArg.config.systemInstruction).toContain('paid_dfs_contest');
     expect(paidCallArg.config.systemInstruction).not.toContain('500 / 300 / 200');
@@ -177,7 +185,7 @@ describe('GeminiResponder', () => {
       needsBotDisclosure: false,
     });
 
-    const staleFreeArg = generateContent.mock.calls[1]?.[0];
+    const staleFreeArg = generateContent.mock.calls[1]![0];
     expect(staleFreeArg.config.systemInstruction).toContain('STALE');
     expect(staleFreeArg.config.systemInstruction).not.toContain('500 / 300 / 200');
     expect(staleFreeArg.config.systemInstruction).not.toContain('Asia/Yangon');
@@ -200,7 +208,7 @@ describe('GeminiResponder', () => {
       needsBotDisclosure: false,
     });
 
-    const freeFallbackArg = generateContent.mock.calls[2]?.[0];
+    const freeFallbackArg = generateContent.mock.calls[2]![0];
     expect(freeFallbackArg.config.systemInstruction).toContain('500 / 300 / 200');
     expect(freeFallbackArg.config.systemInstruction).toContain('Asia/Yangon');
     expect(freeFallbackArg.config.systemInstruction).toContain('starPerPrediction');

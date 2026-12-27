@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { runPostGuard } from '../src/engine/postGuard.js';
+import { EMOJI_CLUSTER_RE, hasOtpAsk, hasTimePromise, runPostGuard } from '../src/engine/postGuard.js';
+import { SECRET_SAFETY_REMINDER } from '../src/engine/preGuard.js';
 
 describe('postGuard', () => {
   it('rewrites forbidden minute promises and deposit confirmations', () => {
@@ -116,5 +117,134 @@ describe('postGuard', () => {
     });
     expect(longText.policyRewritten).toBe(true);
     expect(longText.reply.length).toBeLessThanOrEqual(450);
+  });
+
+  it('rewrites OTP/PIN/password ask requests without flagging safety warnings or registration explanations', () => {
+    const askMy = runPostGuard({
+      reply: 'အကောင့်စစ်ဖို့ OTP ပို့ပေးပါ',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(askMy.policyRewritten).toBe(true);
+    expect(askMy.reply).toContain('ဘယ်သူ့ကိုမှ မပေးပါနဲ့');
+    expect(askMy.reply).toContain('Admin');
+    expect(askMy.reply).not.toContain('OTP ပို့ပေး');
+    expect(hasOtpAsk(askMy.reply)).toBe(false);
+
+    const askEn = runPostGuard({
+      reply: 'Please send your password so we can check',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(askEn.policyRewritten).toBe(true);
+    expect(askEn.reply).not.toMatch(/send your password/i);
+    expect(hasOtpAsk(askEn.reply)).toBe(false);
+
+    const safeWarning = runPostGuard({
+      reply: SECRET_SAFETY_REMINDER,
+      should_escalate: false,
+      is_sensitive_money_or_complaint: true,
+    });
+    expect(safeWarning.policyRewritten).toBe(false);
+
+    const safeBurmeseDont = runPostGuard({
+      reply: 'လုံခြုံရေးအတွက် OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ — အကူအညီလိုရင် Admin ဆီ ဆက်သွယ်ပေးပါ',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: true,
+    });
+    expect(safeBurmeseDont.policyRewritten).toBe(false);
+
+    const safeRegistration = runPostGuard({
+      reply: 'ဖုန်းနံပါတ်ထည့်ပြီး OTP ထည့် အကောင့်ဖွင့်ပေးပါ',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(safeRegistration.policyRewritten).toBe(false);
+    expect(hasOtpAsk('Do not share your password')).toBe(false);
+  });
+
+  it('replaces Play Store in uninstall/warning context with တခြား store while keeping affirmative recommendations pointing to the APK URL', () => {
+    const uninstall = runPostGuard({
+      reply: 'Google Play Store က app အဟောင်းကို ဖျက်ပြီး https://bffsports.info/app ကနေ APK အသစ် ဒေါင်းတင်ပေးပါနော်။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(uninstall.policyRewritten).toBe(true);
+    expect(uninstall.reply).not.toMatch(/play\s*store|google\s*play/i);
+    expect(uninstall.reply).toContain('တခြား store က app အဟောင်းကို ဖျက်ပြီး');
+    expect(uninstall.reply).toContain('https://bffsports.info/app');
+
+    const dontDownload = runPostGuard({
+      reply: 'Play Store ကနေ မဒေါင်းပါနဲ့နော်',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(dontDownload.policyRewritten).toBe(true);
+    expect(dontDownload.reply).toContain('တခြား store');
+    expect(dontDownload.reply).not.toContain('https://bffsports.info/app');
+  });
+
+  it('exempts ၂၄ နာရီ / 24 hours availability, catches hrs/hr promises, and masks +95-9 phone formats', () => {
+    const availMy = runPostGuard({
+      reply: 'အက်မင်အဖွဲ့က ၂၄ နာရီ ရှိနေပါတယ်။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(availMy.policyRewritten).toBe(false);
+    expect(availMy.reply).toContain('၂၄ နာရီ');
+
+    const availEn = runPostGuard({
+      reply: 'Support is available 24 hours.',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(availEn.policyRewritten).toBe(false);
+    expect(hasTimePromise('Support is available 24 hours.')).toBe(false);
+
+    const promised24 = runPostGuard({
+      reply: '24 hours အတွင်း စစ်ပေးပါမယ်',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(promised24.policyRewritten).toBe(true);
+    expect(promised24.reply).not.toContain('24 hours');
+
+    const promisedHrs = runPostGuard({
+      reply: '2 hrs အတွင်း ရပါမယ်',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(promisedHrs.policyRewritten).toBe(true);
+    expect(promisedHrs.reply).not.toContain('2 hrs');
+    expect(hasTimePromise('within 24 hours')).toBe(true);
+    expect(hasTimePromise('1 hr')).toBe(true);
+
+    const dashedPhone = runPostGuard({
+      reply: 'Call +95-9-123-456-789 or +95-9123456789',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: true,
+    });
+    expect(dashedPhone.policyRewritten).toBe(true);
+    expect(dashedPhone.reply).not.toContain('123');
+    expect(dashedPhone.reply).not.toContain('789');
+  });
+
+  it('strips skin-tone modifiers, regional indicator flags, and keycap emojis cleanly via shared EMOJI_CLUSTER_RE while preserving ★ currency units', () => {
+    expect('🇲🇲 1️⃣ 👍🏽 ❤️‍🔥'.match(EMOJI_CLUSTER_RE)).toHaveLength(4);
+    const sensitive = runPostGuard({
+      reply: '200★ နဲ့ ကျေးဇူးပါ 🇲🇲 1️⃣ 👍🏽',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: true,
+    });
+    expect(sensitive.policyRewritten).toBe(true);
+    expect(sensitive.reply.trim()).toBe('200★ နဲ့ ကျေးဇူးပါ');
+
+    const starOnly = runPostGuard({
+      reply: '500★ / 300★ / 200★',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: true,
+    });
+    expect(starOnly.policyRewritten).toBe(false);
+    expect(starOnly.reply).toBe('500★ / 300★ / 200★');
   });
 });

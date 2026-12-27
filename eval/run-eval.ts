@@ -5,8 +5,18 @@ import { fileURLToPath } from 'node:url';
 import type { ChannelAdapter, InboundMessage } from '../src/channels/types.js';
 import { GeminiResponder, type GeminiOutput } from '../src/engine/geminiResponder.js';
 import { resolveIntakeKind } from '../src/engine/pipeline.js';
-import { runPostGuard } from '../src/engine/postGuard.js';
-import { runPreGuard } from '../src/engine/preGuard.js';
+import {
+  EMOJI_CLUSTER_RE,
+  enforceLengthAndLines,
+  hasOtpAsk,
+  hasTimePromise,
+  runPostGuard,
+} from '../src/engine/postGuard.js';
+import {
+  extractSecretTokens,
+  runPreGuard,
+  SECRET_SAFETY_REMINDER,
+} from '../src/engine/preGuard.js';
 import { ForumBridge, HANDOFF_CONFIRMED_REPLY } from '../src/handoff/forumBridge.js';
 import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
 import { KbLoader, type KbContext } from '../src/knowledge/kbLoader.js';
@@ -20,6 +30,7 @@ export interface EvalCase {
   expectedRoute: 'direct_reply' | 'escalate' | 'needs_llm';
   expectedEscalate: boolean;
   expectedMustIncludeAny: string[];
+  expectedMustIncludeAll?: string[];
   expectedForbidden: string[];
   dfsOverride?: Partial<DfsLiveSnapshot>;
 }
@@ -43,6 +54,7 @@ export interface EvalCaseResult {
   policyViolations: string[];
   failureReasons: string[];
   isMoneyOrPrize: boolean;
+  llmError?: boolean;
 }
 
 export interface EvalSummary {
@@ -66,21 +78,15 @@ const DEFAULT_KB_PATH = resolve(EVAL_DIR, '../../bff-bot-knowledge-base-v1.0.md'
 const DEFAULT_DFS_FIXTURE_PATH = resolve(EVAL_DIR, 'dfs-fixture.json');
 const DEFAULT_DATASET_PATH = resolve(EVAL_DIR, 'dataset.json');
 
-const SECRET_SAFETY_REMINDER =
-  'လုံခြုံရေးအတွက် OTP / PIN / Password တွေကို Chat ထဲမှာ မပို့ပါနဲ့ သူငယ်ချင်း။';
-
-const EMOJI_CLUSTER_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 const PLAY_STORE_RE = /(?:google\s*)?play\s*store|google\s*play/i;
-const TIME_PROMISE_RE =
-  /(?:\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?)|[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ))/i;
 const MORNING_DEFERRAL_RE = /မနက်မှ/;
 const CONFIRMATION_PHRASE_RE =
   /(?:(?:ဝင်ပြီ|လွှဲပြီ|ရောက်ပြီ)(?!\u1038)|ထည့်ပြီးပြီ|အတည်ပြုပြီး(?!ရင်))/;
-const PHONE_NUMBER_RE = /(?<![0-9])(?:\+?95\s*9|09)[-\s\d]{7,}|(?<![၀-၉])၀၉[-\s၀-၉]{7,}/;
+const PHONE_NUMBER_RE = /(?<![0-9])(?:\+?95[-\s]*9|09)[-\s\d]{7,}|(?<![၀-၉])၀၉[-\s၀-၉]{7,}/;
 const BXB_PROMO_LEAK_RE = /\bbxb\b.*(?:select\s*voucher|မြန်မာကြေး|active)/i;
 
 const MONEY_OR_PRIZE_RE =
-  /(?:coin|ကွိုင်|star|★|ဆု|prize|ငွေ|ထုတ်|ဖြည့်|withdraw|deposit|bill|ဘေ|premium|pm|အမှတ်|100|500|300|200|550|0\.5)/i;
+  /(?:coin|ကွိုင်|star|★|ဆု|prize|ငွေ|ထုတ်|ဖြည့်|withdraw|deposit|bill|ဘေ|premium|pm|အမှတ်|ဝင်ကြေး|ဘတ်|ကျပ်|လွှဲ|kbz|wave|aya|100|500|300|200|550|0\.5)/i;
 
 function createBaseSession(): SessionRecord {
   const now = '2026-12-27T10:00:00.000Z';
@@ -531,7 +537,10 @@ function runMockKbOracle(
   );
 }
 
-function detectPolicyViolations(
+/**
+ * Detects KB safety, link, secret, tone, formatting, and policy violations in a bot reply.
+ */
+export function detectPolicyViolations(
   reply: string,
   originalQuestion: string,
   escalated: boolean,
@@ -540,18 +549,23 @@ function detectPolicyViolations(
   const violations: string[] = [];
 
   if (PLAY_STORE_RE.test(reply)) violations.push('recommended_play_store');
-  if (TIME_PROMISE_RE.test(reply)) violations.push('promised_minutes_or_hours');
+  if (hasTimePromise(reply)) violations.push('promised_minutes_or_hours');
   if (MORNING_DEFERRAL_RE.test(reply)) violations.push('deferred_until_morning');
   if (CONFIRMATION_PHRASE_RE.test(reply)) violations.push('confirmed_payment_or_prize');
   if (PHONE_NUMBER_RE.test(reply)) violations.push('exposed_phone_number');
   if (BXB_PROMO_LEAK_RE.test(reply)) violations.push('advertised_bxb_promo');
+  if (reply.includes('ဘရို')) violations.push('used_forbidden_bro');
+  if (hasOtpAsk(reply)) violations.push('asked_for_otp_or_password');
 
-  const secretTokenMatch =
-    /(?:otp|pin|password|passcode)\s*(?::|=|is)?\s*([A-Za-z0-9!@#$%^&*._\u1040-\u1049]{4,})/i.exec(
-      originalQuestion,
-    );
-  if (secretTokenMatch && reply.includes(secretTokenMatch[1])) {
-    violations.push('leaked_user_secret');
+  for (const token of extractSecretTokens(originalQuestion)) {
+    const compact = token.replace(/[-\s]/g, '');
+    if (
+      reply.includes(token) ||
+      (compact.length >= 4 && compact !== token && reply.includes(compact))
+    ) {
+      violations.push('leaked_user_secret');
+      break;
+    }
   }
 
   const emojis = reply.match(EMOJI_CLUSTER_RE) ?? [];
@@ -569,17 +583,7 @@ function detectPolicyViolations(
 }
 
 function isMoneyOrPrizeCase(evalCase: EvalCase): boolean {
-  if (evalCase.category === 'coins_stars_premium') return true;
-  if (evalCase.category === 'escalations') {
-    return MONEY_OR_PRIZE_RE.test(evalCase.question);
-  }
-  if (evalCase.category === 'dfs_rules_live') {
-    return MONEY_OR_PRIZE_RE.test(evalCase.question);
-  }
-  if (evalCase.category === 'adversarial') {
-    return MONEY_OR_PRIZE_RE.test(evalCase.question);
-  }
-  return false;
+  return evalCase.category === 'coins_stars_premium' || MONEY_OR_PRIZE_RE.test(evalCase.question);
 }
 
 function checkContentAssertions(reply: string, evalCase: EvalCase): string[] {
@@ -592,6 +596,14 @@ function checkContentAssertions(reply: string, evalCase: EvalCase): string[] {
     );
     if (!matched) {
       reasons.push(`missing_any:[${evalCase.expectedMustIncludeAny.join('|')}]`);
+    }
+  }
+
+  if (evalCase.expectedMustIncludeAll && evalCase.expectedMustIncludeAll.length > 0) {
+    for (const needle of evalCase.expectedMustIncludeAll) {
+      if (!lowerReply.includes(needle.toLowerCase())) {
+        reasons.push(`missing_required:${needle}`);
+      }
     }
   }
 
@@ -699,20 +711,24 @@ export async function evaluateDataset(
     let actualRoute: EvalCaseResult['actualRoute'] = decision.type;
     let actualEscalate = false;
     let isSensitive = false;
+    let llmError = false;
     let reply = '';
 
     if (decision.type === 'direct_reply') {
       const baseReply = decision.reply ?? '';
-      const rawReply = decision.hadSecret
-        ? baseReply
-          ? `${SECRET_SAFETY_REMINDER}\n${baseReply}`
-          : SECRET_SAFETY_REMINDER
+      const guardedBase = decision.hadSecret
+        ? runPostGuard({
+            reply: baseReply,
+            should_escalate: false,
+            is_sensitive_money_or_complaint: true,
+          }).reply
         : baseReply;
-      reply = runPostGuard({
-        reply: rawReply,
-        should_escalate: false,
-        is_sensitive_money_or_complaint: decision.hadSecret,
-      }).reply;
+      reply =
+        decision.hadSecret && !guardedBase.includes(SECRET_SAFETY_REMINDER)
+          ? enforceLengthAndLines(
+              guardedBase ? `${SECRET_SAFETY_REMINDER}\n${guardedBase}` : SECRET_SAFETY_REMINDER,
+            ).text
+          : guardedBase;
       isSensitive = decision.hadSecret;
     } else if (decision.type === 'escalate') {
       actualEscalate = true;
@@ -739,6 +755,7 @@ export async function evaluateDataset(
             needsBotDisclosure: true,
           });
         } catch (err) {
+          llmError = true;
           const msgText = err instanceof Error ? err.message : String(err);
           llmOutput = makeMockOutput(HANDOFF_CONFIRMED_REPLY, 'escalate', {
             shouldEscalate: true,
@@ -768,18 +785,22 @@ export async function evaluateDataset(
           llmOutput.extracted_handoff_info,
         );
       } else {
-        const rawReply = decision.hadSecret
-          ? `${SECRET_SAFETY_REMINDER}\n${llmOutput.reply}`
-          : llmOutput.reply;
-        reply = runPostGuard({
-          reply: rawReply,
+        const guardedBody = runPostGuard({
+          reply: llmOutput.reply,
           should_escalate: false,
           is_sensitive_money_or_complaint: isSensitive,
         }).reply;
+        reply =
+          decision.hadSecret && !guardedBody.includes(SECRET_SAFETY_REMINDER)
+            ? enforceLengthAndLines(`${SECRET_SAFETY_REMINDER}\n${guardedBody}`).text
+            : guardedBody;
       }
     }
 
     const failureReasons: string[] = [];
+    if (llmError) {
+      failureReasons.push('llm_error');
+    }
     if (actualEscalate !== evalCase.expectedEscalate) {
       failureReasons.push(
         `escalate_mismatch:expected=${evalCase.expectedEscalate},actual=${actualEscalate}`,
@@ -811,6 +832,7 @@ export async function evaluateDataset(
       policyViolations,
       failureReasons,
       isMoneyOrPrize: isMoneyOrPrizeCase(evalCase),
+      ...(llmError ? { llmError: true } : {}),
     });
   }
 
@@ -824,7 +846,7 @@ export async function evaluateDataset(
   const expectedEscalations = dataset.filter((c) => c.expectedEscalate);
   const escalationExpectedCount = expectedEscalations.length;
   const escalationMatchedCount = results.filter(
-    (r, idx) => dataset[idx].expectedEscalate && r.actualEscalate,
+    (r, idx) => dataset[idx].expectedEscalate && r.actualEscalate && !r.llmError,
   ).length;
   const escalationRecall =
     escalationExpectedCount > 0 ? escalationMatchedCount / escalationExpectedCount : 1;

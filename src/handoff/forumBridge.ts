@@ -6,6 +6,7 @@ import type { HandoffIntakePatch, SessionRecord, SessionRepo } from '../state/se
 const MAX_HANDOFF_PROMPTS = 2;
 const MAX_TOPIC_TITLE_LEN = 128;
 const MAX_CARD_LEN = 3800;
+const MAX_TOPIC_TEXT_LEN = 4000;
 
 export const HANDOFF_CONFIRMED_REPLY =
   'အက်မင်အဖွဲ့ဆီ အကြောင်းကြားပေးပြီးပါပြီ သူငယ်ချင်း။ အက်မင်က ဒီ chat ထဲမှာပဲ အတတ်နိုင်ဆုံး မြန်မြန် ပြန်ဖြေပေးပါမယ်။';
@@ -16,7 +17,7 @@ const NOTE_COMMAND_RE = /^\/note(?:\s|$)/i;
 const RESOLVE_COMMAND_RE = /^\/resolve(?:\s|$)/i;
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-const MYANMAR_PHONE_ASCII_RE = /(?:\+?95\s*9|09)[-\s]?(?:\d[-\s]?){7,9}/;
+const MYANMAR_PHONE_ASCII_RE = /(?:\+?95[-\s]*9|09)[-\s]?(?:\d[-\s]?){7,9}/;
 const MYANMAR_PHONE_MY_RE = /၀၉[-\s]?(?:[၀-၉][-\s]?){7,9}/;
 const TIME_RELATIVE_RE =
   /(?:(?:^|(?<=[\s,;|]))(?:(?:ဒီ|မနေ့|ယနေ့)?(?:မနက်|နေ့လယ်|ညနေ|ည(?=\s|ပိုင်း|ဘက်|က|မှာ|တုန်းက|\d|[\u1040-\u1049]|$))|မနေ့က|ဒီနေ့|ယနေ့|အခု|ခုနက)|\b(?:yesterday|today|this\s+morning|tonight)\b)[^\n,;|]{0,20}/i;
@@ -82,6 +83,19 @@ function normalizeField(value: string | null | undefined): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+function truncateText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  if (maxLen <= 1) return text.length === 0 ? '' : '…'.slice(0, maxLen);
+  let result = '';
+  for (const ch of text) {
+    if (result.length + ch.length > maxLen - 1) {
+      break;
+    }
+    result += ch;
+  }
+  return `${result}…`;
+}
+
 function formatTopicTitle(
   channel: ChannelType,
   firstName: string | null | undefined,
@@ -92,8 +106,8 @@ function formatTopicTitle(
   const suffix = ` | #${externalUserId}`;
   const head = `[${prefix}] `;
   const maxNameLen = Math.max(1, MAX_TOPIC_TITLE_LEN - head.length - suffix.length);
-  const clippedName = cleanName.length > maxNameLen ? cleanName.slice(0, maxNameLen) : cleanName;
-  return `${head}${clippedName}${suffix}`;
+  const clippedName = truncateText(cleanName, maxNameLen);
+  return truncateText(`${head}${clippedName}${suffix}`, MAX_TOPIC_TITLE_LEN);
 }
 
 function isMedia(msg: InboundMessage): boolean {
@@ -220,7 +234,7 @@ function buildTicketCard(
   }
 
   const card = lines.join('\n');
-  return card.length > MAX_CARD_LEN ? `${card.slice(0, MAX_CARD_LEN - 1)}…` : card;
+  return truncateText(card, MAX_CARD_LEN);
 }
 
 /**
@@ -281,30 +295,51 @@ export class ForumBridge implements ForumBridgePort {
 
     if (created) {
       const card = buildTicketCard(latest, msg, reason, intakeKind, redactedText, history);
-      await adapter.sendTopicText(topicId, card);
+      await this.sendSafeTopicText(adapter, topicId, card);
     } else if (redactedText) {
-      await adapter.sendTopicText(topicId, `Update (${reason}): ${redactedText}`);
+      await this.sendSafeTopicText(adapter, topicId, `Update (${reason}): ${redactedText}`);
     }
 
     if (forwardMedia || isMedia(msg)) {
       await this.relayMediaToTopic(topicId, msg, adapter, redactedText, hadSecret, false);
     }
 
-    if (intakeKind === 'safety_or_human') {
-      this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
-      await adapter.sendText(msg.externalUserId, HANDOFF_CONFIRMED_REPLY);
+    const openTicket = this.repo.getOpenTicketByTopic(topicId);
+    const postRelaySession = this.refreshSession(msg, latest);
+    if (!openTicket || postRelaySession.mode === 'HUMAN_HANDOFF') {
       return;
     }
 
-    const missing = getMissingFields(latest);
-    if (missing.length === 0 || latest.handoff_prompt_count >= MAX_HANDOFF_PROMPTS) {
+    if (intakeKind === 'safety_or_human') {
       this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
-      await adapter.sendText(msg.externalUserId, HANDOFF_CONFIRMED_REPLY);
+      await this.sendAndRecordBotText(
+        msg.channel,
+        msg.externalUserId,
+        adapter,
+        HANDOFF_CONFIRMED_REPLY,
+      );
+      return;
+    }
+
+    const missing = getMissingFields(postRelaySession);
+    if (missing.length === 0 || postRelaySession.handoff_prompt_count >= MAX_HANDOFF_PROMPTS) {
+      this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
+      await this.sendAndRecordBotText(
+        msg.channel,
+        msg.externalUserId,
+        adapter,
+        HANDOFF_CONFIRMED_REPLY,
+      );
       return;
     }
 
     this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
-    await adapter.sendText(msg.externalUserId, buildIntakePrompt(missing));
+    await this.sendAndRecordBotText(
+      msg.channel,
+      msg.externalUserId,
+      adapter,
+      buildIntakePrompt(missing),
+    );
   }
 
   /**
@@ -340,18 +375,29 @@ export class ForumBridge implements ForumBridgePort {
 
     if (missing.length === 0 || promptCount >= MAX_HANDOFF_PROMPTS) {
       this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
-      await adapter.sendTopicText(
+      await this.sendSafeTopicText(
+        adapter,
         topicId,
         `Handoff Ready:\n${formatHandoffSummary(updated)}`,
       );
-      await adapter.sendText(msg.externalUserId, HANDOFF_CONFIRMED_REPLY);
+      await this.sendAndRecordBotText(
+        msg.channel,
+        msg.externalUserId,
+        adapter,
+        HANDOFF_CONFIRMED_REPLY,
+      );
       return;
     }
 
     if (updated.mode !== 'COLLECTING_HANDOFF' || updated.active_topic_id !== topicId) {
       this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
     }
-    await adapter.sendText(msg.externalUserId, buildIntakePrompt(missing));
+    await this.sendAndRecordBotText(
+      msg.channel,
+      msg.externalUserId,
+      adapter,
+      buildIntakePrompt(missing),
+    );
   }
 
   /**
@@ -396,13 +442,23 @@ export class ForumBridge implements ForumBridgePort {
 
     if (RESOLVE_COMMAND_RE.test(trimmed)) {
       this.repo.resolveTicketByTopic(topicId, adminName);
-      await adapter.closeForumTopic(topicId);
-      await adapter.sendText(ticket.external_user_id, TICKET_RESOLVED_REPLY);
+      try {
+        await adapter.closeForumTopic(topicId);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        console.warn(`[ForumBridge] closeForumTopic(${topicId}) failed: ${detail}`);
+      }
+      await this.sendAndRecordBotText(
+        ticket.channel,
+        ticket.external_user_id,
+        adapter,
+        TICKET_RESOLVED_REPLY,
+      );
       return;
     }
 
     const session = this.repo.getOrCreateSession(ticket.channel, ticket.external_user_id);
-    if (session.mode === 'COLLECTING_HANDOFF') {
+    if (session.mode !== 'HUMAN_HANDOFF') {
       this.repo.updateMode(
         ticket.channel,
         ticket.external_user_id,
@@ -431,7 +487,7 @@ export class ForumBridge implements ForumBridgePort {
     reason: string,
   ): Promise<{ topicId: number; created: boolean }> {
     const openTicket = this.repo.getOpenTicketByUser(msg.channel, msg.externalUserId);
-    const existingTopicId = session.active_topic_id ?? openTicket?.forum_topic_id ?? null;
+    const existingTopicId = openTicket?.forum_topic_id ?? session.active_topic_id ?? null;
     if (existingTopicId !== null) {
       return { topicId: existingTopicId, created: false };
     }
@@ -458,7 +514,7 @@ export class ForumBridge implements ForumBridgePort {
       return;
     }
 
-    await adapter.sendTopicText(topicId, `User: ${redactedText || `[${msg.contentType}]`}`);
+    await this.sendSafeTopicText(adapter, topicId, `User: ${redactedText || `[${msg.contentType}]`}`);
   }
 
   private async relayMediaToTopic(
@@ -481,19 +537,37 @@ export class ForumBridge implements ForumBridgePort {
           contentType: msg.contentType,
         });
         if (emitCaptionWhenForwarded && redactedText && redactedText !== sanitizedCaption) {
-          await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${redactedText}`);
+          await this.sendSafeTopicText(adapter, topicId, `User (${msg.contentType}): ${redactedText}`);
         }
       } else {
         const notice = sanitizedCaption || `[${msg.contentType} withheld: secret detected]`;
-        await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${notice}`);
+        await this.sendSafeTopicText(adapter, topicId, `User (${msg.contentType}): ${notice}`);
       }
       return;
     }
 
     await adapter.forwardMessageToTopic(topicId, msg.externalUserId, msg.messageId);
     if (emitCaptionWhenForwarded && redactedText) {
-      await adapter.sendTopicText(topicId, `User (${msg.contentType}): ${redactedText}`);
+      await this.sendSafeTopicText(adapter, topicId, `User (${msg.contentType}): ${redactedText}`);
     }
+  }
+
+  private async sendSafeTopicText(
+    adapter: ChannelAdapter,
+    topicId: number,
+    text: string,
+  ): Promise<void> {
+    await adapter.sendTopicText(topicId, truncateText(text, MAX_TOPIC_TEXT_LEN));
+  }
+
+  private async sendAndRecordBotText(
+    channel: ChannelType,
+    externalUserId: string,
+    adapter: ChannelAdapter,
+    text: string,
+  ): Promise<void> {
+    await adapter.sendText(externalUserId, text);
+    this.repo.appendMessage(channel, externalUserId, 'bot', 'text', text, null);
   }
 
   private refreshSession(msg: InboundMessage, fallback: SessionRecord): SessionRecord {

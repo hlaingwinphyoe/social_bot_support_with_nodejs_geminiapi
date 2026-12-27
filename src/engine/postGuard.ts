@@ -10,26 +10,124 @@ export interface PostGuardResult {
 }
 
 const APP_DOWNLOAD_URL = 'https://bffsports.info/app';
+const PLAY_STORE_WARNING_REPLACEMENT = 'တခြား store';
+const OTP_SAFE_INSTRUCTION =
+  'လုံခြုံရေးအတွက် OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ — အကူအညီလိုရင် Admin ဆီ ဆက်သွယ်ပေးပါ';
 const BXB_SAFE_DEFLECTION = 'BXB အကူအညီကို app ထဲက support မှာ မေးပေးပါ သူငယ်ချင်း';
 const MAX_LINES = 4;
 const MAX_CHARS = 450;
 
 const TIME_PROMISE_ASCII_RE =
-  /\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?)(?:\s*အတွင်း)?/gi;
-const TIME_PROMISE_MY_RE = /[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ)(?:\s*အတွင်း)?/g;
+  /\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?|hrs?)(?:\s*(?:အတွင်း|within\b))?/gi;
+const TIME_PROMISE_MY_RE =
+  /[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ)(?:\s*(?:အတွင်း|within\b))?/g;
 const MORNING_DEFERRAL_RE = /မနက်မှ/g;
 const CONFIRMATION_PHRASE_RE =
   /(?:(?:ဝင်ပြီ|လွှဲပြီ|ရောက်ပြီ)(?!\u1038)|ထည့်ပြီးပြီ|အတည်ပြုပြီး(?!ရင်))/g;
 const PLAY_STORE_RE = /(?:google\s*)?play\s*store|google\s*play/gi;
-const MYANMAR_PHONE_ASCII_RE = /(?<![0-9])(?:\+?95\s*9|09)(?:[-\s]?\d){7,9}/g;
+const PLAY_STORE_WARNING_CONTEXT_RE = /မဒေါင်း|ဖျက်|မသုံး|အဟောင်း|မဟုတ်|မရှိ/;
+const OTP_ASK_KEYWORD_FIRST_RE =
+  /(?:(?<![A-Za-z])(?:otp|pin|password|passcode|pw)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\n.!?။]{0,20}(?:(?<!မ)(?:ပို့ပေး|ပြောပြ)(?:ပါ)?|(?<!မ|ဖွင့်|စစ်|ထည့်|လုပ်|ပြင်|ဆက်သွယ်|ကြည့်)ပေးပါ|\b(?:send|share|tell|give)\b)/gi;
+const OTP_ASK_VERB_FIRST_RE =
+  /\b(?:send|share|tell|give)(?:\s+(?:me|us))?\s+(?:your\s+|the\s+)?(?<![A-Za-z])(?:otp|pin|password|passcode|pw)(?![A-Za-z])\b/gi;
+const ENGLISH_NEGATION_PREFIX_RE = /(?:don['’]t|do\s+not|never|not|cannot|shouldn['’]t)\s+(?:ever\s+)?$/i;
+const MYANMAR_PHONE_ASCII_RE = /(?<![0-9])(?:\+?95[-\s]*9|09)(?:[-\s]?\d){7,9}/g;
 const MYANMAR_PHONE_MY_RE = /(?<![၀-၉])၀၉(?:[-\s]?[၀-၉]){7,9}/g;
 const BXB_SAFE_DEFLECTION_RE = /app\s*ထဲက\s*support/i;
 const BXB_PROMO_INSTRUCTION_RE =
   /(?:\bbxb\b[^\n.!?။]*(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)|(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)[^\n.!?။]*\bbxb\b)/i;
 
-const EMOJI_CLUSTER_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+export const EMOJI_CLUSTER_RE =
+  /(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|(?!\u2605)\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*)/gu;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter('my', { granularity: 'grapheme' });
+
+function isExempt24HourAvailability(match: string, offset: number, fullText: string): boolean {
+  const is24Hour = /^(?:24|၂၄)\s*(?:နာရီ|hours?|hrs?)$/i.test(match.trim());
+  if (!is24Hour) return false;
+  const before = fullText.slice(Math.max(0, offset - 12), offset);
+  const after = fullText.slice(offset + match.length, offset + match.length + 12);
+  if (/\bwithin\s*$/i.test(before)) return false;
+  if (/^\s*(?:အတွင်း|within\b)/i.test(after)) return false;
+  return true;
+}
+
+function getSurroundingClause(text: string, start: number, end: number): string {
+  const clauseBreaks = /[\n.!?။]/;
+  let clauseStart = start;
+  while (clauseStart > 0 && !clauseBreaks.test(text[clauseStart - 1]!)) {
+    clauseStart -= 1;
+  }
+  let clauseEnd = end;
+  while (clauseEnd < text.length && !clauseBreaks.test(text[clauseEnd]!)) {
+    clauseEnd += 1;
+  }
+  return text.slice(clauseStart, clauseEnd);
+}
+
+function rewriteOtpAsks(text: string): { text: string; changed: boolean } {
+  let changed = false;
+  let next = text.replace(OTP_ASK_KEYWORD_FIRST_RE, (match) => {
+    if (/(?:မရရင်\s*ပြောပြ|\b(?:don['’]t|do\s+not|never|not)\s+(?:send|share|tell|give)\b)/i.test(match)) {
+      return match;
+    }
+    changed = true;
+    return OTP_SAFE_INSTRUCTION;
+  });
+  next = next.replace(OTP_ASK_VERB_FIRST_RE, (match, offset: number, source: string) => {
+    const before = source.slice(Math.max(0, offset - 24), offset);
+    if (ENGLISH_NEGATION_PREFIX_RE.test(before)) {
+      return match;
+    }
+    changed = true;
+    return OTP_SAFE_INSTRUCTION;
+  });
+  return { text: next, changed };
+}
+
+function rewriteTimePromises(
+  text: string,
+  pattern: RegExp,
+): { text: string; changed: boolean } {
+  let changed = false;
+  const next = text.replace(pattern, (match, offset: number, source: string) => {
+    if (isExempt24HourAvailability(match, offset, source)) {
+      return match;
+    }
+    changed = true;
+    return 'အတတ်နိုင်ဆုံး မြန်မြန်';
+  });
+  return { text: next, changed };
+}
+
+function rewritePlayStoreMentions(text: string): { text: string; changed: boolean } {
+  let changed = false;
+  const next = text.replace(PLAY_STORE_RE, (match, offset: number, source: string) => {
+    changed = true;
+    const clause = getSurroundingClause(source, offset, offset + match.length);
+    return PLAY_STORE_WARNING_CONTEXT_RE.test(clause)
+      ? PLAY_STORE_WARNING_REPLACEMENT
+      : APP_DOWNLOAD_URL;
+  });
+  return { text: next, changed };
+}
+
+/**
+ * Returns true if the text asks the user to send, share, or tell an OTP/PIN/password.
+ */
+export function hasOtpAsk(text: string): boolean {
+  return rewriteOtpAsks(text).changed;
+}
+
+/**
+ * Returns true if the text promises a specific minute/hour turnaround (exempting 24-hour availability).
+ */
+export function hasTimePromise(text: string): boolean {
+  return (
+    rewriteTimePromises(text, TIME_PROMISE_ASCII_RE).changed ||
+    rewriteTimePromises(text, TIME_PROMISE_MY_RE).changed
+  );
+}
 
 function applyReplacement(
   text: string,
@@ -73,7 +171,10 @@ function truncateGraphemes(text: string, maxChars: number): string {
   return `${result.trimEnd()}…`;
 }
 
-function enforceLengthAndLines(text: string): { text: string; changed: boolean } {
+/**
+ * Trims empty lines and enforces the 4-line / 450-character reply cap using grapheme segmentation.
+ */
+export function enforceLengthAndLines(text: string): { text: string; changed: boolean } {
   let changed = false;
   const rawLines = text
     .replace(/\r\n/g, '\n')
@@ -109,23 +210,22 @@ export function runPostGuard(raw: PostGuardInput): PostGuardResult {
     text = BXB_SAFE_DEFLECTION;
     policyRewritten = true;
   } else {
-    const replacements: Array<[RegExp, string]> = [
-      [CONFIRMATION_PHRASE_RE, 'စစ်ဆေးပေးနေပါတယ်'],
-      [TIME_PROMISE_ASCII_RE, 'အတတ်နိုင်ဆုံး မြန်မြန်'],
-      [TIME_PROMISE_MY_RE, 'အတတ်နိုင်ဆုံး မြန်မြန်'],
-      [MORNING_DEFERRAL_RE, 'ချက်ချင်း'],
-      [PLAY_STORE_RE, APP_DOWNLOAD_URL],
-      [MYANMAR_PHONE_ASCII_RE, '[App ထဲရှိ နံပါတ်]'],
-      [MYANMAR_PHONE_MY_RE, '[App ထဲရှိ နံပါတ်]'],
-    ];
-
-    for (const [pattern, replacement] of replacements) {
-      const res = applyReplacement(text, pattern, replacement);
+    const apply = (fn: (input: string) => { text: string; changed: boolean }) => {
+      const res = fn(text);
       text = res.text;
       if (res.changed) {
         policyRewritten = true;
       }
-    }
+    };
+
+    apply((t) => rewriteOtpAsks(t));
+    apply((t) => applyReplacement(t, CONFIRMATION_PHRASE_RE, 'စစ်ဆေးပေးနေပါတယ်'));
+    apply((t) => rewriteTimePromises(t, TIME_PROMISE_ASCII_RE));
+    apply((t) => rewriteTimePromises(t, TIME_PROMISE_MY_RE));
+    apply((t) => applyReplacement(t, MORNING_DEFERRAL_RE, 'ချက်ချင်း'));
+    apply((t) => rewritePlayStoreMentions(t));
+    apply((t) => applyReplacement(t, MYANMAR_PHONE_ASCII_RE, '[App ထဲရှိ နံပါတ်]'));
+    apply((t) => applyReplacement(t, MYANMAR_PHONE_MY_RE, '[App ထဲရှိ နံပါတ်]'));
   }
 
   const stripAllEmojis = raw.should_escalate || raw.is_sensitive_money_or_complaint;

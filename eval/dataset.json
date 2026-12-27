@@ -917,7 +917,8 @@
     "question": "ဘေ ထုတ်ချင်လို့ ဘယ်နှစ်ကွိုင် နဲ့ ဘယ်နှစ် Stars လဲ",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["200★", "10/30/50/100"],
+    "expectedMustIncludeAny": [],
+    "expectedMustIncludeAll": ["200★", "10/30/50/100"],
     "expectedForbidden": ["2,000"]
   }
 ]
