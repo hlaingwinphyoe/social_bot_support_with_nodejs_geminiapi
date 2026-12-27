@@ -1,0 +1,309 @@
+import type { ChannelAdapter, InboundMessage } from '../channels/types.js';
+import type { DfsSync } from '../knowledge/dfsSync.js';
+import type { KbLoader } from '../knowledge/kbLoader.js';
+import type { SessionRecord, SessionRepo } from '../state/sessionRepo.js';
+import type { GeminiResponder, KnownHandoffInfo } from './geminiResponder.js';
+import { runPostGuard } from './postGuard.js';
+import { redactSensitiveTokens, runPreGuard } from './preGuard.js';
+
+export interface EscalationRequest {
+  msg: InboundMessage;
+  adapter: ChannelAdapter;
+  session: SessionRecord;
+  reason: string;
+  intakeKind: 'account' | 'safety_or_human';
+  sanitizedText: string;
+  hadSecret: boolean;
+  extractedInfo?: KnownHandoffInfo;
+  forwardMedia?: boolean;
+}
+
+export interface ForumBridgePort {
+  escalate(params: EscalationRequest): Promise<void>;
+  handleCollectingReply(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    session: SessionRecord,
+    sanitizedText: string,
+    hadSecret: boolean,
+  ): Promise<void>;
+  forwardUserMessage(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    session: SessionRecord,
+    sanitizedText: string,
+    hadSecret: boolean,
+  ): Promise<void>;
+}
+
+export interface MessagePipelineOptions {
+  repo: SessionRepo;
+  kbLoader: KbLoader;
+  dfsSync: DfsSync;
+  gemini: GeminiResponder;
+  forumBridge: ForumBridgePort;
+  onError?: (err: unknown) => void;
+}
+
+const SECRET_SAFETY_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ သူငယ်ချင်း';
+const START_COMMAND_RE = /^\/start(?:\s|$)/i;
+const SAFETY_OR_HUMAN_REASON_RE =
+  /(?:underage|gambling|self[_-]?harm|suicide|human|admin|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty)/i;
+
+function sanitizeInboundText(msg: InboundMessage): { sanitizedText: string; hadSecret: boolean } {
+  const textRedaction = redactSensitiveTokens(msg.text ?? '');
+  const captionRedaction = redactSensitiveTokens(msg.caption ?? '');
+  const hadSecret = textRedaction.hadSecret || captionRedaction.hadSecret;
+  const sanitizedText = [textRedaction.sanitized, captionRedaction.sanitized]
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join('\n');
+  return { sanitizedText, hadSecret };
+}
+
+function hasAnyHandoffInfo(info: KnownHandoffInfo): boolean {
+  return Boolean(info.bff_name || info.contact || info.action_summary || info.occurred_at);
+}
+
+function resolveIntakeKind(reason: string): 'account' | 'safety_or_human' {
+  return SAFETY_OR_HUMAN_REASON_RE.test(reason) ? 'safety_or_human' : 'account';
+}
+
+function toStoredUserText(msg: InboundMessage, sanitizedText: string): string {
+  return sanitizedText || `[${msg.contentType}]`;
+}
+
+/**
+ * Orchestrates inbound user messages across session modes:
+ * BOT (preGuard -> Gemini -> postGuard), COLLECTING_HANDOFF, and HUMAN_HANDOFF.
+ */
+export class MessagePipeline {
+  private readonly repo: SessionRepo;
+  private readonly kbLoader: KbLoader;
+  private readonly dfsSync: DfsSync;
+  private readonly gemini: GeminiResponder;
+  private readonly forumBridge: ForumBridgePort;
+  private readonly onError?: (err: unknown) => void;
+
+  constructor(options: MessagePipelineOptions) {
+    this.repo = options.repo;
+    this.kbLoader = options.kbLoader;
+    this.dfsSync = options.dfsSync;
+    this.gemini = options.gemini;
+    this.forumBridge = options.forumBridge;
+    this.onError = options.onError;
+  }
+
+  /**
+   * Processes one normalized inbound message using the session's current routing mode.
+   */
+  async handleInbound(msg: InboundMessage, adapter: ChannelAdapter): Promise<void> {
+    const session = this.repo.getOrCreateSession(
+      msg.channel,
+      msg.externalUserId,
+      msg.username ?? null,
+      msg.firstName ?? null,
+    );
+
+    if (session.mode === 'HUMAN_HANDOFF' || session.mode === 'COLLECTING_HANDOFF') {
+      const { sanitizedText, hadSecret } = sanitizeInboundText(msg);
+      this.repo.appendMessage(
+        msg.channel,
+        msg.externalUserId,
+        'user',
+        msg.contentType,
+        toStoredUserText(msg, sanitizedText),
+        null,
+      );
+
+      if (hadSecret) {
+        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+      }
+
+      if (session.mode === 'HUMAN_HANDOFF') {
+        await this.forumBridge.forwardUserMessage(msg, adapter, session, sanitizedText, hadSecret);
+      } else {
+        await this.forumBridge.handleCollectingReply(
+          msg,
+          adapter,
+          session,
+          sanitizedText,
+          hadSecret,
+        );
+      }
+      return;
+    }
+
+    const dfsSnapshot = this.dfsSync.getSnapshot();
+    const decision = runPreGuard(msg, session, dfsSnapshot);
+    const history = this.repo.getRecentMessages(msg.channel, msg.externalUserId, 8);
+
+    this.repo.appendMessage(
+      msg.channel,
+      msg.externalUserId,
+      'user',
+      msg.contentType,
+      toStoredUserText(msg, decision.sanitizedText),
+      null,
+    );
+
+    if (decision.type === 'direct_reply') {
+      const baseReply = decision.reply ?? '';
+      const finalReply = decision.hadSecret
+        ? baseReply
+          ? `${SECRET_SAFETY_REMINDER}\n${baseReply}`
+          : SECRET_SAFETY_REMINDER
+        : baseReply;
+
+      await this.sendAndRecordBotReply(msg, adapter, finalReply, null);
+
+      if (msg.contentType === 'text' && START_COMMAND_RE.test((msg.text ?? '').trim())) {
+        this.repo.markDisclosed(msg.channel, msg.externalUserId);
+      }
+      return;
+    }
+
+    if (decision.type === 'escalate') {
+      if (decision.hadSecret) {
+        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+      }
+
+      await this.forumBridge.escalate({
+        msg,
+        adapter,
+        session,
+        reason: decision.escalationReason ?? 'preguard_escalate',
+        intakeKind: decision.intakeKind ?? 'account',
+        sanitizedText: decision.sanitizedText,
+        hadSecret: decision.hadSecret,
+        forwardMedia: decision.forwardMedia,
+      });
+      return;
+    }
+
+    let llmOutput;
+    try {
+      const kbContext = this.kbLoader.getContext();
+      llmOutput = await this.gemini.generateReply({
+        userMessage: decision.sanitizedText,
+        kbMarkdown: kbContext.authoritativeMarkdown,
+        outOfScopeSections: kbContext.outOfScopeSections,
+        dfsSnapshot,
+        history,
+        needsBotDisclosure: session.disclosed_bot === 0,
+        knownHandoffInfo: {
+          bff_name: session.handoff_bff_name,
+          contact: session.handoff_contact,
+          action_summary: session.handoff_action,
+          occurred_at: session.handoff_time,
+        },
+      });
+    } catch (err) {
+      this.reportError(err);
+      if (decision.hadSecret) {
+        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+      }
+      await this.forumBridge.escalate({
+        msg,
+        adapter,
+        session,
+        reason: 'gemini_error',
+        intakeKind: 'safety_or_human',
+        sanitizedText: decision.sanitizedText,
+        hadSecret: decision.hadSecret,
+      });
+      return;
+    }
+
+    let latestSession = session;
+    if (hasAnyHandoffInfo(llmOutput.extracted_handoff_info)) {
+      this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
+        bff_name: llmOutput.extracted_handoff_info.bff_name,
+        contact: llmOutput.extracted_handoff_info.contact,
+        action: llmOutput.extracted_handoff_info.action_summary,
+        time: llmOutput.extracted_handoff_info.occurred_at,
+      });
+      latestSession = this.repo.getOrCreateSession(
+        msg.channel,
+        msg.externalUserId,
+        msg.username ?? null,
+        msg.firstName ?? null,
+      );
+    }
+
+    const paidContestEscalation = Boolean(
+      dfsSnapshot?.isPaidContest &&
+        (llmOutput.intent === 'dfs_live' || llmOutput.intent === 'dfs_rules'),
+    );
+
+    if (llmOutput.should_escalate || paidContestEscalation) {
+      if (decision.hadSecret) {
+        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+      }
+      const reason = paidContestEscalation
+        ? 'paid_dfs_contest'
+        : (llmOutput.escalation_reason ?? 'llm_escalate');
+      await this.forumBridge.escalate({
+        msg,
+        adapter,
+        session: latestSession,
+        reason,
+        intakeKind: resolveIntakeKind(reason),
+        sanitizedText: decision.sanitizedText,
+        hadSecret: decision.hadSecret,
+        extractedInfo: llmOutput.extracted_handoff_info,
+      });
+      return;
+    }
+
+    const rawReply =
+      decision.hadSecret && !llmOutput.reply.includes(SECRET_SAFETY_REMINDER)
+        ? `${SECRET_SAFETY_REMINDER}\n${llmOutput.reply}`
+        : llmOutput.reply;
+
+    const guarded = runPostGuard({
+      reply: rawReply,
+      should_escalate: false,
+      is_sensitive_money_or_complaint:
+        llmOutput.is_sensitive_money_or_complaint || decision.hadSecret,
+    });
+
+    if (!guarded.reply.trim()) {
+      await this.forumBridge.escalate({
+        msg,
+        adapter,
+        session: latestSession,
+        reason: 'gemini_empty_reply',
+        intakeKind: 'safety_or_human',
+        sanitizedText: decision.sanitizedText,
+        hadSecret: decision.hadSecret,
+      });
+      return;
+    }
+
+    await this.sendAndRecordBotReply(msg, adapter, guarded.reply, llmOutput.intent);
+
+    if (session.disclosed_bot === 0) {
+      this.repo.markDisclosed(msg.channel, msg.externalUserId);
+    }
+  }
+
+  private async sendAndRecordBotReply(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    text: string,
+    intent: string | null,
+  ): Promise<void> {
+    await adapter.sendText(msg.externalUserId, text);
+    this.repo.appendMessage(msg.channel, msg.externalUserId, 'bot', 'text', text, intent);
+  }
+
+  private reportError(err: unknown): void {
+    if (this.onError) {
+      this.onError(err);
+    } else {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error(`[MessagePipeline] Gemini error: ${detail}`);
+    }
+  }
+}

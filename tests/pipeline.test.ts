@@ -1,0 +1,353 @@
+import { describe, expect, it, vi } from 'vitest';
+import { initDatabase } from '../src/state/db.js';
+import { SessionRepo } from '../src/state/sessionRepo.js';
+import { MessagePipeline } from '../src/engine/pipeline.js';
+import type { ChannelAdapter, InboundMessage } from '../src/channels/types.js';
+import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
+
+const SECRET_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ သူငယ်ချင်း';
+
+function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
+  const db = initDatabase(':memory:');
+  const repo = new SessionRepo(db);
+  const adapter: ChannelAdapter = {
+    channel: 'telegram',
+    sendText: vi.fn(async () => {}),
+    forwardMessageToTopic: vi.fn(async () => {}),
+    sendTopicText: vi.fn(async () => {}),
+    copyAdminMessageToUser: vi.fn(async () => {}),
+    createForumTopic: vi.fn(async () => 77),
+    closeForumTopic: vi.fn(async () => {}),
+  };
+  const bridge = {
+    escalate: vi.fn(async () => {}),
+    handleCollectingReply: vi.fn(async () => {}),
+    forwardUserMessage: vi.fn(async () => {}),
+  };
+  const gemini = {
+    generateReply: vi.fn(),
+  };
+
+  const pipeline = new MessagePipeline({
+    repo,
+    kbLoader: {
+      getContext: () => ({
+        authoritativeMarkdown: 'DFS',
+        outOfScopeSections: ['7', '8', '10'],
+        loadedAt: '2026-12-27T10:00:00.000Z',
+        mtimeMs: 1,
+      }),
+    } as never,
+    dfsSync: { getSnapshot: () => dfsSnapshot } as never,
+    gemini: gemini as never,
+    forumBridge: bridge,
+  });
+
+  return { db, repo, adapter, bridge, gemini, pipeline };
+}
+
+const makeMsg = (overrides: Partial<InboundMessage> = {}): InboundMessage => ({
+  channel: 'telegram',
+  externalUserId: '500',
+  firstName: 'Su',
+  contentType: 'text',
+  text: 'DFS ဘယ်လိုဆော့ရလဲ',
+  messageId: '1',
+  receivedAt: Date.now(),
+  ...overrides,
+});
+
+const paidSnapshot: DfsLiveSnapshot = {
+  syncedAt: '2026-12-27T10:00:00.000Z',
+  isStale: false,
+  isPaidContest: true,
+  useKbPrizeFallback: false,
+  contest: {
+    id: 10,
+    title: 'Paid Contest',
+    status: 'open',
+    entryFee: 100,
+    coinPrizePool: 5000,
+    starPrizePool: 0,
+    predictionDeadline: null,
+    predictionDeadlineYangon: null,
+    startedAt: null,
+    startedAtYangon: null,
+    finishedAt: null,
+    finishedAtYangon: null,
+    entriesCount: 5,
+  },
+  fixtures: [],
+  scheduleInfo: null,
+  prizeTiers: [],
+  starPerPrediction: 0.5,
+  starRewardTargetCount: 10,
+};
+
+describe('MessagePipeline', () => {
+  it('routes BOT mode through Gemini + postGuard, marks disclosed_bot, and falls back to escalation on Gemini error', async () => {
+    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    gemini.generateReply
+      .mockResolvedValueOnce({
+        reply: 'လုံးလုံး (bot) ပါ သူငယ်ချင်း — DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ် ⚽⚽',
+        intent: 'dfs_rules',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: false,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      })
+      .mockRejectedValueOnce(new Error('Gemini 503'));
+
+    const msg = makeMsg();
+    await pipeline.handleInbound(msg, adapter);
+
+    expect(adapter.sendText).toHaveBeenCalledWith(
+      '500',
+      'လုံးလုံး (bot) ပါ သူငယ်ချင်း — DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ် ⚽',
+    );
+    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
+    const firstHistoryArg = gemini.generateReply.mock.calls[0]?.[0].history;
+    expect(firstHistoryArg).toEqual([]);
+
+    await pipeline.handleInbound(makeMsg({ text: 'တစ်ခုမေးမလို့', messageId: '2' }), adapter);
+    expect(bridge.escalate).toHaveBeenCalledOnce();
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'gemini_error',
+        intakeKind: 'safety_or_human',
+      }),
+    );
+    const secondHistoryArg = gemini.generateReply.mock.calls[1]?.[0].history;
+    expect(secondHistoryArg).toHaveLength(2);
+    db.close();
+  });
+
+  it('preserves safety reminder and stores only sanitizedText when hadSecret is true across direct_reply, needs_llm, and escalate', async () => {
+    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+
+    await pipeline.handleInbound(
+      makeMsg({ text: 'BXB promo OTP 482910', messageId: '1' }),
+      adapter,
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith(
+      '500',
+      expect.stringContaining(SECRET_REMINDER),
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith(
+      '500',
+      expect.stringContaining('app ထဲက support'),
+    );
+
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: 'DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ် ⚽',
+      intent: 'dfs_rules',
+      should_escalate: false,
+      escalation_reason: null,
+      is_sensitive_money_or_complaint: false,
+      extracted_handoff_info: {
+        bff_name: null,
+        contact: null,
+        action_summary: null,
+        occurred_at: null,
+      },
+    });
+    await pipeline.handleInbound(
+      makeMsg({ text: 'DFS ဘယ်လိုဆော့ရလဲ OTP 654321', messageId: '2' }),
+      adapter,
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith(
+      '500',
+      expect.stringContaining(SECRET_REMINDER),
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith('500', expect.not.stringContaining('⚽'));
+
+    await pipeline.handleInbound(
+      makeMsg({ text: 'အက်မင်နဲ့ ပြောချင်တယ် pin 9988', messageId: '3' }),
+      adapter,
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith('500', SECRET_REMINDER);
+    expect(bridge.escalate).toHaveBeenCalledOnce();
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hadSecret: true,
+        sanitizedText: expect.not.stringContaining('9988'),
+      }),
+    );
+
+    const saved = repo.getRecentMessages('telegram', '500', 20);
+    const allText = saved.map((m) => m.text_sanitized).join(' ');
+    expect(allText).not.toContain('482910');
+    expect(allText).not.toContain('654321');
+    expect(allText).not.toContain('9988');
+    db.close();
+  });
+
+  it('marks disclosed_bot on /start greeting and not on non-disclosing deflections', async () => {
+    const { db, repo, adapter, pipeline } = createTestHarness();
+
+    await pipeline.handleInbound(makeMsg({ text: 'BXB promo', messageId: '1' }), adapter);
+    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(0);
+
+    await pipeline.handleInbound(makeMsg({ text: '/start', messageId: '2' }), adapter);
+    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
+    db.close();
+  });
+
+  it('escalates paid contest queries even if Gemini sets should_escalate false for dfs_live or dfs_rules', async () => {
+    const { db, adapter, bridge, gemini, pipeline } = createTestHarness(paidSnapshot);
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: 'ဒီနေ့ ၁၀ ပွဲပါ',
+      intent: 'dfs_live',
+      should_escalate: false,
+      escalation_reason: null,
+      is_sensitive_money_or_complaint: false,
+      extracted_handoff_info: {
+        bff_name: null,
+        contact: null,
+        action_summary: null,
+        occurred_at: null,
+      },
+    });
+
+    await pipeline.handleInbound(makeMsg({ text: 'ဘာပွဲတွေ ရှိလဲ', messageId: '1' }), adapter);
+    expect(bridge.escalate).toHaveBeenCalledOnce();
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'paid_dfs_contest',
+        intakeKind: 'safety_or_human',
+      }),
+    );
+    expect(adapter.sendText).not.toHaveBeenCalled();
+    db.close();
+  });
+
+  it('merges extracted handoff info and escalates when Gemini requests escalation without marking disclosed', async () => {
+    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: 'Admin အဖွဲ့ဆီ လွှဲပေးပါမယ်',
+      intent: 'escalate',
+      should_escalate: true,
+      escalation_reason: 'payment_or_prize_pending',
+      is_sensitive_money_or_complaint: true,
+      extracted_handoff_info: {
+        bff_name: 'Su Su',
+        contact: '09123456789',
+        action_summary: 'coin deposit',
+        occurred_at: null,
+      },
+    });
+
+    await pipeline.handleInbound(makeMsg({ text: 'ကိစ္စတစ်ခု အကူအညီလိုလို့', messageId: '1' }), adapter);
+    const session = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    expect(session.handoff_bff_name).toBe('Su Su');
+    expect(session.handoff_contact).toBe('09123456789');
+    expect(session.handoff_action).toBe('coin deposit');
+    expect(session.disclosed_bot).toBe(0);
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'payment_or_prize_pending',
+        intakeKind: 'account',
+      }),
+    );
+    db.close();
+  });
+
+  it('routes COLLECTING_HANDOFF and HUMAN_HANDOFF sessions directly to forumBridge with redacted text', async () => {
+    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    repo.getOrCreateSession('telegram', '500', null, 'Su');
+    repo.updateMode('telegram', '500', 'COLLECTING_HANDOFF', 77, 'payment_or_prize_pending');
+
+    await pipeline.handleInbound(
+      makeMsg({ text: 'Su Su otp 112233', messageId: '1' }),
+      adapter,
+    );
+    expect(bridge.handleCollectingReply).toHaveBeenCalledOnce();
+    expect(bridge.handleCollectingReply).toHaveBeenCalledWith(
+      expect.anything(),
+      adapter,
+      expect.objectContaining({ mode: 'COLLECTING_HANDOFF' }),
+      expect.not.stringContaining('112233'),
+      true,
+    );
+    expect(adapter.sendText).toHaveBeenLastCalledWith('500', SECRET_REMINDER);
+
+    repo.updateMode('telegram', '500', 'HUMAN_HANDOFF', 77, 'payment_or_prize_pending');
+    await pipeline.handleInbound(
+      makeMsg({ text: 'ဒီမှာပါ password: Secret99!', messageId: '2' }),
+      adapter,
+    );
+    expect(bridge.forwardUserMessage).toHaveBeenCalledOnce();
+    expect(bridge.forwardUserMessage).toHaveBeenCalledWith(
+      expect.anything(),
+      adapter,
+      expect.objectContaining({ mode: 'HUMAN_HANDOFF' }),
+      expect.not.stringContaining('Secret99!'),
+      true,
+    );
+    expect(gemini.generateReply).not.toHaveBeenCalled();
+
+    const saved = repo.getRecentMessages('telegram', '500', 10);
+    const allText = saved.map((m) => m.text_sanitized).join(' ');
+    expect(allText).not.toContain('112233');
+    expect(allText).not.toContain('Secret99!');
+    db.close();
+  });
+
+  it('escalates safely if postGuard strips the reply down to empty text', async () => {
+    const { db, adapter, bridge, gemini, pipeline } = createTestHarness();
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: '😊',
+      intent: 'unknown',
+      should_escalate: false,
+      escalation_reason: null,
+      is_sensitive_money_or_complaint: true,
+      extracted_handoff_info: {
+        bff_name: null,
+        contact: null,
+        action_summary: null,
+        occurred_at: null,
+      },
+    });
+
+    await pipeline.handleInbound(makeMsg({ text: 'စိတ်ညစ်တယ်', messageId: '1' }), adapter);
+    expect(adapter.sendText).not.toHaveBeenCalled();
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'gemini_empty_reply',
+        intakeKind: 'safety_or_human',
+      }),
+    );
+    db.close();
+  });
+
+  it('classifies self_harm escalation reason from Gemini as safety_or_human', async () => {
+    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: 'အက်မင်နဲ့ ချက်ချင်း ချိတ်ပေးပါမယ်',
+      intent: 'escalate',
+      should_escalate: true,
+      escalation_reason: 'self_harm_risk',
+      is_sensitive_money_or_complaint: true,
+      extracted_handoff_info: {
+        bff_name: null,
+        contact: null,
+        action_summary: null,
+        occurred_at: null,
+      },
+    });
+
+    await pipeline.handleInbound(makeMsg({ text: 'အကူအညီ လိုပါတယ်', messageId: '1' }), adapter);
+    expect(bridge.escalate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'self_harm_risk',
+        intakeKind: 'safety_or_human',
+      }),
+    );
+    db.close();
+  });
+});

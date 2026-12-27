@@ -1,0 +1,249 @@
+import { GoogleGenAI } from '@google/genai';
+import { z } from 'zod';
+import type { DfsLiveSnapshot } from '../knowledge/dfsSync.js';
+import type { MessageRecord } from '../state/sessionRepo.js';
+
+export const GeminiOutputSchema = z.object({
+  reply: z.string().min(1),
+  intent: z.enum([
+    'dfs_rules',
+    'dfs_live',
+    'onboarding_apk',
+    'coins_stars',
+    'escalate',
+    'out_of_scope',
+    'unknown',
+  ]),
+  should_escalate: z.boolean(),
+  escalation_reason: z.string().nullable(),
+  is_sensitive_money_or_complaint: z.boolean(),
+  extracted_handoff_info: z.object({
+    bff_name: z.string().nullable(),
+    contact: z.string().nullable(),
+    action_summary: z.string().nullable(),
+    occurred_at: z.string().nullable(),
+  }),
+});
+
+export type GeminiOutput = z.infer<typeof GeminiOutputSchema>;
+
+export interface KnownHandoffInfo {
+  bff_name: string | null;
+  contact: string | null;
+  action_summary: string | null;
+  occurred_at: string | null;
+}
+
+export interface GeminiGenerateContentClient {
+  models: {
+    generateContent(params: {
+      model: string;
+      contents: string;
+      config: {
+        systemInstruction: string;
+        temperature: number;
+        responseMimeType: string;
+        responseJsonSchema: unknown;
+        abortSignal?: AbortSignal;
+      };
+    }): Promise<{ text?: string | undefined }>;
+  };
+}
+
+export interface GeminiResponderOptions {
+  apiKey: string;
+  model: string;
+  client?: GeminiGenerateContentClient;
+  timeoutMs?: number;
+}
+
+export interface GenerateReplyParams {
+  userMessage: string;
+  kbMarkdown: string;
+  dfsSnapshot: DfsLiveSnapshot | null;
+  history: MessageRecord[];
+  needsBotDisclosure: boolean;
+  knownHandoffInfo?: KnownHandoffInfo;
+  outOfScopeSections?: string[];
+}
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_HISTORY_MESSAGES = 8;
+
+function buildResponseJsonSchema(): Record<string, unknown> {
+  const raw = z.toJSONSchema(GeminiOutputSchema) as Record<string, unknown>;
+  delete raw.$schema;
+  const props = raw.properties as Record<string, Record<string, unknown>> | undefined;
+  if (props?.reply) {
+    delete props.reply.minLength;
+  }
+  return raw;
+}
+
+const GEMINI_RESPONSE_JSON_SCHEMA = buildResponseJsonSchema();
+
+function buildSnapshotGuidance(dfs: DfsLiveSnapshot | null): string {
+  if (!dfs) {
+    return '- Live DFS snapshot is currently unavailable. Do NOT invent today\'s match list, kickoff times, deadline, or prize pool; tell the user to check inside the app (bffsports.com). General DFS rules from the KB are still allowed.';
+  }
+
+  const lines: string[] = [];
+
+  if (dfs.isStale) {
+    lines.push(
+      `- Live DFS data is STALE (last synced ${dfs.syncedAt}). Do NOT state today's live match list, kickoff times, or prediction deadline as current; instruct the user to check the app (bffsports.com).`,
+    );
+  }
+
+  if (dfs.useKbPrizeFallback && !dfs.isPaidContest) {
+    lines.push(
+      '- Live prizeTiers is empty (useKbPrizeFallback = true). Use the KB Section 6 default Free DFS prizes (500 / 300 / 200★, +0.5★ per match / 5★ at 10) instead of inventing prize amounts.',
+    );
+  }
+
+  if (dfs.isPaidContest) {
+    lines.push(
+      '- Today\'s DFS contest is a PAID / Coin contest (isPaidContest = true), which is out of v1 auto-answer scope. If the user asks about today\'s contest, entry fee, fixtures, or prizes (dfs_live or dfs_rules), set should_escalate = true, escalation_reason = "paid_dfs_contest", and is_sensitive_money_or_complaint = true.',
+    );
+  }
+
+  if (lines.length === 0) {
+    lines.push(
+      '- Live DFS data is fresh for a Free contest. Prefer live contest/fixtures/prizeTiers/starPerPrediction values and pre-formatted Asia/Yangon timestamps directly without recalculating timezones.',
+    );
+  }
+
+  return lines.join('\n');
+}
+
+function buildSystemInstruction(params: GenerateReplyParams): string {
+  const outOfScopeList =
+    params.outOfScopeSections && params.outOfScopeSections.length > 0
+      ? params.outOfScopeSections.join(', ')
+      : '7, 8, 10';
+
+  const disclosureRule = params.needsBotDisclosure
+    ? 'Introduce yourself as "လုံးလုံး (bot)" in the first sentence.'
+    : 'Do not repeat the bot introduction; you already disclosed.';
+
+  return [
+    'You are "လုံးလုံး" (Lon Lon), the Burmese-first Telegram support assistant for BFF Sports.',
+    '',
+    '## Persona & Format',
+    '- Write in natural Burmese Unicode (understand common Burmese typos/slang and mixed English).',
+    '- Self-refer only as "လုံးလုံး"; address the user as "သူငယ်ချင်း".',
+    '- Keep replies concise: 1–3 short lines with one clear next step.',
+    '- Use at most 1 emoji on normal replies, and 0 emojis when is_sensitive_money_or_complaint or should_escalate is true.',
+    `- Bot disclosure: ${disclosureRule}`,
+    '',
+    '## Hard Safety Rules',
+    '- Never ask for, store, repeat, or relay OTPs, PINs, or passwords.',
+    '- Never confirm deposits, withdrawals, or prizes ("ဝင်ပြီ", "လွှဲပြီ", "ရောက်ပြီ").',
+    '- Never promise completion times in minutes/hours or say "မနက်မှ"; admins operate 24/7.',
+    '- Never provide bank/wallet phone numbers in chat; tell users to check inside the app.',
+    '- Never recommend Google Play Store; Android download is https://bffsports.info/app and iOS is bffsports.com.',
+    '- Never advertise BXB promos or give betting tips.',
+    '',
+    '## Scope & Escalation',
+    `- Out-of-scope v1 KB sections (${outOfScopeList}: Weekly EPL/UCL & H2H, FantaXI, BXB) and any [?] items: set intent = "out_of_scope" and should_escalate = false unless the user explicitly asks for a human/admin. Deflect politely (BXB -> ask in-app support; H2H -> check the Event card in the app).`,
+    '- For KB Section 3 issues (missing deposit/withdrawal/prize/bill, wrong/double transfer, missing premium/rank/app error, OTP/phone/email change, underage <18, gambling harm, explicit admin request, angry complaints), set should_escalate = true with a concise escalation_reason.',
+    '- Extract any already-provided handoff info (bff_name, contact, action_summary, occurred_at) into extracted_handoff_info, using null for unknown fields. Never fabricate values.',
+    '',
+    '## Live DFS Snapshot Rules',
+    buildSnapshotGuidance(params.dfsSnapshot),
+    '',
+    '## Authoritative Knowledge Base',
+    params.kbMarkdown,
+  ].join('\n');
+}
+
+function buildContents(params: GenerateReplyParams): string {
+  const sections: string[] = [];
+
+  if (params.dfsSnapshot) {
+    const safeSnapshot = params.dfsSnapshot.isStale
+      ? {
+          syncedAt: params.dfsSnapshot.syncedAt,
+          isStale: true,
+          isPaidContest: params.dfsSnapshot.isPaidContest,
+          useKbPrizeFallback: params.dfsSnapshot.useKbPrizeFallback,
+        }
+      : params.dfsSnapshot;
+    sections.push(`Live DFS Snapshot (JSON):\n${JSON.stringify(safeSnapshot)}`);
+  }
+
+  if (params.knownHandoffInfo) {
+    sections.push(`Known Handoff Info:\n${JSON.stringify(params.knownHandoffInfo)}`);
+  }
+
+  const recent = params.history.slice(-MAX_HISTORY_MESSAGES);
+  if (recent.length > 0) {
+    const formattedHistory = recent
+      .map((m) => `${m.role.toUpperCase()}: ${m.text_sanitized}`)
+      .join('\n');
+    sections.push(`Recent Conversation:\n${formattedHistory}`);
+  }
+
+  sections.push(`User Message:\n${params.userMessage}`);
+  return sections.join('\n\n');
+}
+
+/**
+ * Generates structured Burmese support replies using Gemini JSON mode
+ * with Zod validation and a strict request timeout.
+ */
+export class GeminiResponder {
+  private readonly client: GeminiGenerateContentClient;
+  private readonly model: string;
+  private readonly timeoutMs: number;
+
+  constructor(options: GeminiResponderOptions) {
+    this.client = options.client ?? new GoogleGenAI({ apiKey: options.apiKey });
+    this.model = options.model;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  /**
+   * Calls Gemini with KB + live DFS context and returns a validated GeminiOutput.
+   * Throws on timeout, transport error, invalid JSON, or schema violation.
+   */
+  async generateReply(params: GenerateReplyParams): Promise<GeminiOutput> {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`Gemini request timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+    });
+
+    try {
+      const response = await Promise.race([
+        this.client.models.generateContent({
+          model: this.model,
+          contents: buildContents(params),
+          config: {
+            systemInstruction: buildSystemInstruction(params),
+            temperature: 0.15,
+            responseMimeType: 'application/json',
+            responseJsonSchema: GEMINI_RESPONSE_JSON_SCHEMA,
+            abortSignal: controller.signal,
+          },
+        }),
+        timeoutPromise,
+      ]);
+
+      if (!response.text || response.text.trim().length === 0) {
+        throw new Error('Gemini returned empty response text');
+      }
+
+      const parsed: unknown = JSON.parse(response.text);
+      return GeminiOutputSchema.parse(parsed);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+}
