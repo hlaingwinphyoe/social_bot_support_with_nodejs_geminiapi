@@ -122,6 +122,74 @@ describe('Fastify Server', () => {
     });
     await app.close();
   });
+
+  it('waits for in-flight webhook updates during app.close()', async () => {
+    let resolveUpdate!: () => void;
+    let updateFinished = false;
+    const app = createServer({
+      webhookSecret: 'sec',
+      drainTimeoutMs: 2_000,
+      onWebhookUpdate: () =>
+        new Promise<void>((resolve) => {
+          resolveUpdate = () => {
+            updateFinished = true;
+            resolve();
+          };
+        }),
+      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'sec' },
+      payload: { update_id: 42 },
+    });
+    expect(res.statusCode).toBe(200);
+
+    let closed = false;
+    const closePromise = app.close().then(() => {
+      closed = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(closed).toBe(false);
+    expect(updateFinished).toBe(false);
+
+    resolveUpdate();
+    await closePromise;
+    expect(closed).toBe(true);
+    expect(updateFinished).toBe(true);
+  });
+
+  it('bounds in-flight webhook drain by drainTimeoutMs on app.close()', async () => {
+    let resolveStuck!: () => void;
+    const app = createServer({
+      webhookSecret: 'sec',
+      drainTimeoutMs: 30,
+      onWebhookUpdate: () =>
+        new Promise<void>((resolve) => {
+          resolveStuck = resolve;
+        }),
+      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'sec' },
+      payload: { update_id: 43 },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const start = Date.now();
+    await app.close();
+    const elapsedMs = Date.now() - start;
+    expect(elapsedMs).toBeGreaterThanOrEqual(20);
+    expect(elapsedMs).toBeLessThan(1_000);
+
+    resolveStuck();
+  });
 });
 
 describe('TelegramAdapter', () => {
@@ -167,6 +235,31 @@ describe('TelegramAdapter', () => {
 
     await adapter.closeForumTopic(777);
     expect(api.closeForumTopic).toHaveBeenCalledWith(-100555, 777);
+  });
+
+  it('truncates sanitizedCaption to 1024 UTF-16 code units without splitting surrogate pairs', async () => {
+    const api = createMockApi();
+    const adapter = new TelegramAdapter(api, -100555);
+
+    const overLimit = `${'a'.repeat(1020)} [REDACTED] tail`;
+    await adapter.forwardMessageToTopic(777, '123', '50', { sanitizedCaption: overLimit });
+    const firstCaption = api.copyMessage.mock.calls[0]?.[3]?.caption;
+    expect(firstCaption).toBe(overLimit.slice(0, 1024));
+    expect(firstCaption?.length).toBe(1024);
+
+    // Emoji spanning UTF-16 indices 1023..1024 should not leave a dangling high surrogate.
+    const splitEmoji = `${'a'.repeat(1023)}😀end`;
+    await adapter.forwardMessageToTopic(777, '123', '51', { sanitizedCaption: splitEmoji });
+    const secondCaption = api.copyMessage.mock.calls[1]?.[3]?.caption;
+    expect(secondCaption).toBe('a'.repeat(1023));
+    expect(secondCaption?.length).toBe(1023);
+
+    // Emoji ending cleanly at UTF-16 index 1023 (total 1024) should be preserved intact.
+    const wholeEmoji = `${'a'.repeat(1022)}😀end`;
+    await adapter.forwardMessageToTopic(777, '123', '52', { sanitizedCaption: wholeEmoji });
+    const thirdCaption = api.copyMessage.mock.calls[2]?.[3]?.caption;
+    expect(thirdCaption).toBe(`${'a'.repeat(1022)}😀`);
+    expect(thirdCaption?.length).toBe(1024);
   });
 });
 

@@ -6,6 +6,20 @@ export type TelegramApi = Pick<
   'sendMessage' | 'forwardMessage' | 'copyMessage' | 'createForumTopic' | 'closeForumTopic'
 >;
 
+const TELEGRAM_CAPTION_MAX_LENGTH = 1024;
+
+function truncateCaption(text: string): string {
+  if (text.length <= TELEGRAM_CAPTION_MAX_LENGTH) {
+    return text;
+  }
+  const end = TELEGRAM_CAPTION_MAX_LENGTH;
+  const last = text.charCodeAt(end - 1);
+  const next = text.charCodeAt(end);
+  const splitsSurrogatePair =
+    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+  return text.slice(0, splitsSurrogatePair ? end - 1 : end);
+}
+
 /**
  * Telegram Bot API implementation of ChannelAdapter.
  * Uses copyMessage with an explicit caption when relaying redacted media so raw
@@ -33,7 +47,7 @@ export class TelegramAdapter implements ChannelAdapter {
     if (options?.sanitizedCaption !== undefined) {
       await this.api.copyMessage(this.adminGroupId, fromChatId, numericMessageId, {
         message_thread_id: topicId,
-        caption: options.sanitizedCaption,
+        caption: truncateCaption(options.sanitizedCaption),
       });
       return;
     }

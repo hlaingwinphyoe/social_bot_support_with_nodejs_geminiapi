@@ -69,6 +69,7 @@ async function main(): Promise<void> {
     webhookSecret: config.telegramWebhookSecret,
     onWebhookUpdate: (update) => bot.handleUpdate(update as Update),
     onError: (err) => logger.error({ err }, 'Webhook update failed'),
+    drainTimeoutMs: DRAIN_TIMEOUT_MS,
     logger,
     getHealth: () => {
       let sqlite = false;
@@ -108,15 +109,21 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'Shutting down');
     clearInterval(pruneTimer);
     dfsSync.stop();
+    let exitCode = 0;
     try {
       await app.close();
       await userQueue.drain(DRAIN_TIMEOUT_MS);
-      db.close();
-      process.exit(0);
     } catch (err) {
+      exitCode = 1;
       logger.error({ err }, 'Graceful shutdown failed');
-      db.close();
-      process.exit(1);
+    } finally {
+      try {
+        db.close();
+      } catch (err) {
+        exitCode = 1;
+        logger.error({ err }, 'Failed to close SQLite database');
+      }
+      process.exit(exitCode);
     }
   };
 

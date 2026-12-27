@@ -9,12 +9,15 @@ export interface HealthStatus {
   dfsAgeMs: number | null;
 }
 
+const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
+
 export interface CreateServerDeps {
   webhookSecret: string;
   onWebhookUpdate: (update: unknown) => Promise<void>;
   getHealth: () => HealthStatus;
   onError?: (err: unknown) => void;
   logger?: FastifyBaseLogger;
+  drainTimeoutMs?: number;
 }
 
 function isValidWebhookSecret(provided: string | string[] | undefined, expected: string): boolean {
@@ -37,6 +40,32 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
   const app = deps.logger
     ? Fastify({ loggerInstance: deps.logger })
     : Fastify({ logger: false });
+  const inFlight = new Set<Promise<void>>();
+  const drainTimeoutMs = Math.max(0, deps.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
+
+  // Registered before preReady so Avvio's LIFO close queue stops HTTP ingress first,
+  // then drains accepted webhook tasks before app.close() resolves.
+  app.addHook('onClose', async () => {
+    if (inFlight.size === 0) {
+      return;
+    }
+
+    let timeoutId: NodeJS.Timeout | undefined;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(resolve, drainTimeoutMs);
+    });
+
+    try {
+      await Promise.race([
+        Promise.allSettled(Array.from(inFlight)).then(() => undefined),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    }
+  });
 
   app.post('/telegram/webhook', async (request, reply) => {
     const providedSecret = request.headers['x-telegram-bot-api-secret-token'];
@@ -45,7 +74,7 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
     }
 
     const update = request.body;
-    void Promise.resolve()
+    const task = Promise.resolve()
       .then(() => deps.onWebhookUpdate(update))
       .catch((err: unknown) => {
         if (deps.onError) {
@@ -53,7 +82,11 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
         } else {
           request.log.error({ err }, 'Webhook update processing failed');
         }
+      })
+      .finally(() => {
+        inFlight.delete(task);
       });
+    inFlight.add(task);
 
     return reply.code(200).send({ ok: true });
   });
