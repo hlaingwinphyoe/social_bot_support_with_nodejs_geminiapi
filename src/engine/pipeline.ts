@@ -49,6 +49,8 @@ const SECRET_SAFETY_REMINDER = 'OTP/PIN/Password တွေကို ဘယ်သ
 const START_COMMAND_RE = /^\/start(?:\s|$)/i;
 const SAFETY_OR_HUMAN_REASON_RE =
   /(?:underage|under[_\s-]?18|minor|gambling|addict|self[_-]?harm|suicide|distress|scam|fraud|human|admin|staff|agent|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty|llm_escalate)/i;
+const ACCOUNT_ISSUE_REASON_RE =
+  /(?:^|[^a-z])(?:deposit|withdraw(?:al)?|coin|star|bill|prize|transfer|wrong|double|otp|login|phone|email|premium|rank|point|score|fixture|app|error|account|payment|missing|pending)s?(?:$|[^a-z])/i;
 
 function sanitizeInboundText(msg: InboundMessage): { sanitizedText: string; hadSecret: boolean } {
   const textRedaction = redactSensitiveTokens(msg.text ?? '');
@@ -81,7 +83,10 @@ function hasAnyHandoffInfo(info: KnownHandoffInfo): boolean {
 }
 
 function resolveIntakeKind(reason: string): 'account' | 'safety_or_human' {
-  return SAFETY_OR_HUMAN_REASON_RE.test(reason) ? 'safety_or_human' : 'account';
+  if (SAFETY_OR_HUMAN_REASON_RE.test(reason)) {
+    return 'safety_or_human';
+  }
+  return ACCOUNT_ISSUE_REASON_RE.test(reason) ? 'account' : 'safety_or_human';
 }
 
 function toStoredUserText(msg: InboundMessage, sanitizedText: string): string {

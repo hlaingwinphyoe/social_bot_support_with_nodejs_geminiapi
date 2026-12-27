@@ -146,7 +146,7 @@ function buildSystemInstruction(params: GenerateReplyParams): string {
     '',
     '## Scope & Escalation',
     `- Out-of-scope v1 KB sections (${outOfScopeList}: Weekly EPL/UCL & H2H, FantaXI, BXB) and any [?] items: set intent = "out_of_scope" and should_escalate = false unless the user explicitly asks for a human/admin. Deflect politely (BXB -> ask in-app support; H2H -> check the Event card in the app).`,
-    '- For KB Section 3 issues (missing deposit/withdrawal/prize/bill, wrong/double transfer, missing premium/rank/app error, OTP/phone/email change, underage <18, gambling harm, explicit admin request, angry complaints), set should_escalate = true with a concise escalation_reason.',
+    '- For KB Section 3 issues (missing deposit/withdrawal/prize/bill, wrong/double transfer, missing premium/rank/app error, OTP/phone/email change, underage <18, gambling harm, explicit admin request, angry complaints), set should_escalate = true and set escalation_reason to one of the canonical codes: deposit_missing, withdrawal_pending, wrong_transfer, prize_missing, otp_or_login_issue, app_error, premium_or_rank_issue, paid_dfs_contest, human_requested, angry_or_distress, gambling_harm_or_underage (use null when should_escalate = false).',
     '- Extract any already-provided handoff info (bff_name, contact, action_summary, occurred_at) into extracted_handoff_info, using null for unknown fields. Never fabricate values.',
     '',
     '## Live DFS Snapshot Rules',

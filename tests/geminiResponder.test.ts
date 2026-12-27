@@ -98,6 +98,21 @@ describe('GeminiResponder', () => {
     expect(replySchema.minLength).toBeUndefined();
     expect(callArg.config.systemInstruction).toContain('လုံးလုံး (bot)');
     expect(callArg.config.systemInstruction).toContain('https://bffsports.info/app');
+    for (const code of [
+      'deposit_missing',
+      'withdrawal_pending',
+      'wrong_transfer',
+      'prize_missing',
+      'otp_or_login_issue',
+      'app_error',
+      'premium_or_rank_issue',
+      'paid_dfs_contest',
+      'human_requested',
+      'angry_or_distress',
+      'gambling_harm_or_underage',
+    ]) {
+      expect(callArg.config.systemInstruction).toContain(code);
+    }
     expect(callArg.contents).not.toContain('msg-1\n');
     expect(callArg.contents).not.toContain('msg-2\n');
     expect(callArg.contents).toContain('msg-3');

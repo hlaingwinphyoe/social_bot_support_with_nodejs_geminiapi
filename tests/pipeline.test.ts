@@ -499,4 +499,49 @@ describe('MessagePipeline', () => {
     }
     db.close();
   });
+
+  it('defaults unrecognized escalation reasons to safety_or_human and routes explicit account codes to account', async () => {
+    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    const cases: Array<{ reason: string; expected: 'safety_or_human' | 'account' }> = [
+      { reason: 'under_age', expected: 'safety_or_human' },
+      { reason: 'harassment', expected: 'safety_or_human' },
+      { reason: 'talk_to_person', expected: 'safety_or_human' },
+      { reason: 'frustrated_user', expected: 'safety_or_human' },
+      { reason: 'unhappy_user', expected: 'safety_or_human' },
+      { reason: 'inappropriate_behavior', expected: 'safety_or_human' },
+      { reason: 'deposit_missing', expected: 'account' },
+      { reason: 'withdrawal_pending', expected: 'account' },
+      { reason: 'otp_or_login_issue', expected: 'account' },
+      { reason: 'premium_or_rank_issue', expected: 'account' },
+    ];
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const { reason, expected } = cases[i]!;
+      gemini.generateReply.mockResolvedValueOnce({
+        reply: 'အက်မင်နဲ့ ချိတ်ပေးပါမယ်',
+        intent: 'escalate',
+        should_escalate: true,
+        escalation_reason: reason,
+        is_sensitive_money_or_complaint: true,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      });
+
+      await pipeline.handleInbound(
+        makeMsg({ text: `အကြောင်းအရာ ${i}`, messageId: String(i + 1) }),
+        adapter,
+      );
+      expect(bridge.escalate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          reason,
+          intakeKind: expected,
+        }),
+      );
+    }
+    db.close();
+  });
 });
