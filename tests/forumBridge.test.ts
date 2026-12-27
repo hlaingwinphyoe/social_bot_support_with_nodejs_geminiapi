@@ -1,0 +1,329 @@
+import { describe, expect, it, vi } from 'vitest';
+import { initDatabase } from '../src/state/db.js';
+import { SessionRepo } from '../src/state/sessionRepo.js';
+import { ForumBridge } from '../src/handoff/forumBridge.js';
+import type { ChannelAdapter, ChannelType, InboundMessage } from '../src/channels/types.js';
+
+const mkAdapter = (channel: ChannelType = 'telegram'): ChannelAdapter => ({
+  channel,
+  sendText: vi.fn(async () => {}),
+  forwardMessageToTopic: vi.fn(async () => {}),
+  sendTopicText: vi.fn(async () => {}),
+  copyAdminMessageToUser: vi.fn(async () => {}),
+  createForumTopic: vi.fn(async () => 888),
+  closeForumTopic: vi.fn(async () => {}),
+});
+
+const mkMsg = (overrides: Partial<InboundMessage> = {}): InboundMessage => ({
+  channel: 'telegram',
+  externalUserId: '11',
+  username: 'mg',
+  firstName: 'Mg',
+  contentType: 'text',
+  text: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+  messageId: '1',
+  receivedAt: Date.now(),
+  ...overrides,
+});
+
+describe('ForumBridge', () => {
+  it('collects missing 4 fields on account escalation, reuses active topic for screenshot, and enters HUMAN_HANDOFF after 2 prompts', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '11', 'mg', 'Mg');
+    const firstMsg = mkMsg();
+
+    await bridge.escalate({
+      session,
+      msg: firstMsg,
+      adapter,
+      reason: 'deposit_missing',
+      intakeKind: 'account',
+      sanitizedText: firstMsg.text ?? '',
+      hadSecret: false,
+      extractedInfo: {
+        bff_name: null,
+        contact: null,
+        action_summary: 'coin deposit',
+        occurred_at: null,
+      },
+    });
+
+    expect(adapter.createForumTopic).toHaveBeenCalledWith('[TG] Mg | #11');
+    const afterEscalate = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    expect(afterEscalate.mode).toBe('COLLECTING_HANDOFF');
+    expect(afterEscalate.active_topic_id).toBe(888);
+    expect(afterEscalate.escalation_reason).toBe('deposit_missing');
+    expect(afterEscalate.handoff_action).toBe('coin deposit');
+    expect(afterEscalate.handoff_time).toBeNull();
+    expect(adapter.sendText).toHaveBeenCalledWith('11', expect.stringContaining('OTP/PIN'));
+
+    // Photo reply in COLLECTING_HANDOFF forwards immediately without creating second topic
+    const photoMsg = mkMsg({
+      contentType: 'photo',
+      text: '',
+      caption: 'pin 9999 slip',
+      mediaFileId: 'p1',
+      messageId: '2',
+    });
+    await bridge.handleCollectingReply(photoMsg, adapter, afterEscalate, 'pin [REDACTED] slip', true);
+
+    expect(adapter.createForumTopic).toHaveBeenCalledTimes(1);
+    expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '11', '2');
+    const afterPhoto = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    expect(afterPhoto.mode).toBe('COLLECTING_HANDOFF');
+    expect(afterPhoto.active_topic_id).toBe(888);
+    expect(afterPhoto.escalation_reason).toBe('deposit_missing');
+    expect(afterPhoto.handoff_prompt_count).toBe(1);
+
+    // Second follow-up parses fields and forces transition to HUMAN_HANDOFF
+    const secondReply = mkMsg({
+      text: 'name mg11, 09111222333',
+      messageId: '3',
+    });
+    await bridge.handleCollectingReply(
+      secondReply,
+      adapter,
+      afterPhoto,
+      secondReply.text ?? '',
+      false,
+    );
+
+    const afterSecond = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    expect(afterSecond.mode).toBe('HUMAN_HANDOFF');
+    expect(afterSecond.active_topic_id).toBe(888);
+    expect(afterSecond.escalation_reason).toBe('deposit_missing');
+    expect(afterSecond.handoff_bff_name).toBe('mg11');
+    expect(afterSecond.handoff_contact).toBe('09111222333');
+    expect(afterSecond.handoff_prompt_count).toBe(2);
+
+    const topicCalls = (adapter.sendTopicText as ReturnType<typeof vi.fn>).mock.calls
+      .map((call) => String(call[1]))
+      .join('\n');
+    expect(topicCalls).not.toContain('9999');
+    db.close();
+  });
+
+  it('transitions to HUMAN_HANDOFF early when all 4 handoff fields are populated', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '15', 'aye', 'Aye');
+    await bridge.escalate({
+      session,
+      msg: mkMsg({ externalUserId: '15', username: 'aye', firstName: 'Aye' }),
+      adapter,
+      reason: 'deposit_missing',
+      intakeKind: 'account',
+      sanitizedText: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+      hadSecret: false,
+      extractedInfo: {
+        bff_name: 'aye15',
+        contact: null,
+        action_summary: 'coin deposit',
+        occurred_at: null,
+      },
+    });
+
+    const collecting = repo.getOrCreateSession('telegram', '15', null, 'Aye');
+    expect(collecting.mode).toBe('COLLECTING_HANDOFF');
+
+    await bridge.handleCollectingReply(
+      mkMsg({
+        externalUserId: '15',
+        username: 'aye',
+        firstName: 'Aye',
+        text: '09987654321 ည 8:30 pm',
+        messageId: '2',
+      }),
+      adapter,
+      collecting,
+      '09987654321 ည 8:30 pm',
+      false,
+    );
+
+    const updated = repo.getOrCreateSession('telegram', '15', null, 'Aye');
+    expect(updated.mode).toBe('HUMAN_HANDOFF');
+    expect(updated.active_topic_id).toBe(888);
+    expect(updated.escalation_reason).toBe('deposit_missing');
+    expect(updated.handoff_contact).toBe('09987654321');
+    expect(updated.handoff_time).toContain('8:30');
+    expect(updated.handoff_prompt_count).toBe(1);
+    db.close();
+  });
+
+  it('skips 4-field intake on safety_or_human and resolves ticket on /resolve', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '22', null, 'Ko');
+    const msg = mkMsg({
+      externalUserId: '22',
+      username: undefined,
+      firstName: 'Ko',
+      text: 'လူနဲ့ပြောချင်တယ်',
+      messageId: '5',
+    });
+
+    await bridge.escalate({
+      session,
+      msg,
+      adapter,
+      reason: 'human_requested',
+      intakeKind: 'safety_or_human',
+      sanitizedText: msg.text ?? '',
+      hadSecret: false,
+    });
+    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').mode).toBe('HUMAN_HANDOFF');
+    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').active_topic_id).toBe(888);
+
+    await bridge.handleAdminTopicMessage(888, 'admin1', '100', '/note internal check', adapter);
+    expect(adapter.copyAdminMessageToUser).not.toHaveBeenCalled();
+
+    await bridge.handleAdminTopicMessage(888, 'admin1', '101', 'စစ်ပေးနေပါတယ်', adapter);
+    expect(adapter.copyAdminMessageToUser).toHaveBeenCalledWith('22', -100123, '101');
+    const recorded = repo.getRecentMessages('telegram', '22', 10);
+    expect(recorded.some((m) => m.role === 'admin' && m.text_sanitized === 'စစ်ပေးနေပါတယ်')).toBe(
+      true,
+    );
+
+    await bridge.handleAdminTopicMessage(888, 'admin1', '102', '/resolve', adapter);
+    expect(adapter.closeForumTopic).toHaveBeenCalledWith(888);
+    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').mode).toBe('BOT');
+    expect(repo.getOpenTicketByTopic(888)).toBeNull();
+    db.close();
+  });
+
+  it('never sends duplicate OTP safety reminder and redacts secrets from Ticket Summary Card and relayed messages', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '33', 'lin', 'Lin');
+    repo.appendMessage('telegram', '33', 'user', 'text', 'my otp 482910 help', null);
+
+    await bridge.escalate({
+      session,
+      msg: mkMsg({
+        externalUserId: '33',
+        username: 'lin',
+        firstName: 'Lin',
+        text: 'otp 654321 admin please',
+        messageId: '10',
+      }),
+      adapter,
+      reason: 'human_requested',
+      intakeKind: 'safety_or_human',
+      sanitizedText: 'otp [REDACTED] admin please',
+      hadSecret: true,
+    });
+
+    const sentToUser = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+      String(c[1]),
+    );
+    expect(sentToUser).toHaveLength(1);
+    expect(sentToUser[0]).not.toContain('OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့');
+
+    const activeSession = repo.getOrCreateSession('telegram', '33', null, 'Lin');
+    await bridge.forwardUserMessage(
+      mkMsg({
+        externalUserId: '33',
+        username: 'lin',
+        firstName: 'Lin',
+        text: 'password: Secret99! still waiting',
+        messageId: '11',
+      }),
+      adapter,
+      activeSession,
+      'password: [REDACTED] still waiting',
+      true,
+    );
+
+    expect(adapter.forwardMessageToTopic).not.toHaveBeenCalled();
+    expect(adapter.sendText).toHaveBeenCalledTimes(1);
+    const sentToTopic = (adapter.sendTopicText as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[1]))
+      .join('\n');
+    expect(sentToTopic).not.toContain('482910');
+    expect(sentToTopic).not.toContain('654321');
+    expect(sentToTopic).not.toContain('Secret99!');
+    expect(sentToTopic).toContain('[REDACTED]');
+    db.close();
+  });
+
+  it('uses [FB] topic prefix and resolves the channel adapter via resolver for multi-channel admin replies', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const tgAdapter = mkAdapter('telegram');
+    const fbAdapter = mkAdapter('messenger');
+    (fbAdapter.createForumTopic as ReturnType<typeof vi.fn>).mockResolvedValueOnce(901);
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('messenger', 'fb44', null, 'Hla');
+    await bridge.escalate({
+      session,
+      msg: mkMsg({
+        channel: 'messenger',
+        externalUserId: 'fb44',
+        username: undefined,
+        firstName: 'Hla',
+        text: 'admin please',
+        messageId: 'm1',
+      }),
+      adapter: fbAdapter,
+      reason: 'human_requested',
+      intakeKind: 'safety_or_human',
+      sanitizedText: 'admin please',
+      hadSecret: false,
+    });
+
+    expect(fbAdapter.createForumTopic).toHaveBeenCalledWith('[FB] Hla | #fb44');
+
+    const resolver = vi.fn((ch: ChannelType) => (ch === 'messenger' ? fbAdapter : tgAdapter));
+    await bridge.handleAdminTopicMessage(901, 'admin2', '200', 'Hello from admin', resolver);
+
+    expect(resolver).toHaveBeenCalledWith('messenger');
+    expect(fbAdapter.copyAdminMessageToUser).toHaveBeenCalledWith('fb44', -100123, '200');
+    expect(tgAdapter.copyAdminMessageToUser).not.toHaveBeenCalled();
+
+    // Unknown topic is safely ignored
+    await bridge.handleAdminTopicMessage(9999, 'admin2', '201', 'orphan reply', resolver);
+    expect(resolver).toHaveBeenCalledTimes(1);
+    db.close();
+  });
+
+  it('moves COLLECTING_HANDOFF session to HUMAN_HANDOFF when an admin replies early', async () => {
+    const db = initDatabase(':memory:');
+    const repo = new SessionRepo(db);
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = repo.getOrCreateSession('telegram', '55', 'kyaw', 'Kyaw');
+    await bridge.escalate({
+      session,
+      msg: mkMsg({ externalUserId: '55', username: 'kyaw', firstName: 'Kyaw' }),
+      adapter,
+      reason: 'deposit_missing',
+      intakeKind: 'account',
+      sanitizedText: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+      hadSecret: false,
+    });
+
+    expect(repo.getOrCreateSession('telegram', '55', null, 'Kyaw').mode).toBe('COLLECTING_HANDOFF');
+    await bridge.handleAdminTopicMessage(888, 'admin1', '300', 'ကျွန်တော် စစ်ပေးနေပါတယ်', adapter);
+
+    const after = repo.getOrCreateSession('telegram', '55', null, 'Kyaw');
+    expect(after.mode).toBe('HUMAN_HANDOFF');
+    expect(after.active_topic_id).toBe(888);
+    expect(after.escalation_reason).toBe('deposit_missing');
+    db.close();
+  });
+});
