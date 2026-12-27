@@ -1,0 +1,122 @@
+{
+  "syncedAt": "2026-12-27T10:00:00.000Z",
+  "isStale": false,
+  "isPaidContest": false,
+  "useKbPrizeFallback": true,
+  "contest": {
+    "id": 20261227,
+    "title": "Daily Free DFS - Dec 27",
+    "status": "open",
+    "entryFee": 0,
+    "coinPrizePool": 0,
+    "starPrizePool": 1000,
+    "predictionDeadline": "2026-12-27T12:30:00.000Z",
+    "predictionDeadlineYangon": "27/12/2026, 19:00 (Asia/Yangon)",
+    "startedAt": "2026-12-27T12:30:00.000Z",
+    "startedAtYangon": "27/12/2026, 19:00 (Asia/Yangon)",
+    "finishedAt": "2026-12-27T22:00:00.000Z",
+    "finishedAtYangon": "28/12/2026, 04:30 (Asia/Yangon)",
+    "entriesCount": 420
+  },
+  "fixtures": [
+    {
+      "id": 1001,
+      "homeTeam": "Arsenal",
+      "awayTeam": "Chelsea",
+      "league": "Premier League",
+      "fixtureDate": "2026-12-27T12:30:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 19:00 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1002,
+      "homeTeam": "Liverpool",
+      "awayTeam": "Man City",
+      "league": "Premier League",
+      "fixtureDate": "2026-12-27T15:00:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 21:30 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1003,
+      "homeTeam": "Barcelona",
+      "awayTeam": "Atletico Madrid",
+      "league": "La Liga",
+      "fixtureDate": "2026-12-27T17:30:00.000Z",
+      "fixtureDateYangon": "28/12/2026, 00:00 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1004,
+      "homeTeam": "Real Madrid",
+      "awayTeam": "Sevilla",
+      "league": "La Liga",
+      "fixtureDate": "2026-12-27T19:30:00.000Z",
+      "fixtureDateYangon": "28/12/2026, 02:00 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1005,
+      "homeTeam": "Inter Milan",
+      "awayTeam": "AC Milan",
+      "league": "Serie A",
+      "fixtureDate": "2026-12-27T19:45:00.000Z",
+      "fixtureDateYangon": "28/12/2026, 02:15 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1006,
+      "homeTeam": "Juventus",
+      "awayTeam": "Napoli",
+      "league": "Serie A",
+      "fixtureDate": "2026-12-27T17:00:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 23:30 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1007,
+      "homeTeam": "Bayern Munich",
+      "awayTeam": "Dortmund",
+      "league": "Bundesliga",
+      "fixtureDate": "2026-12-27T14:30:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 21:00 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1008,
+      "homeTeam": "PSG",
+      "awayTeam": "Lyon",
+      "league": "Ligue 1",
+      "fixtureDate": "2026-12-27T19:45:00.000Z",
+      "fixtureDateYangon": "28/12/2026, 02:15 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1009,
+      "homeTeam": "Tottenham",
+      "awayTeam": "Newcastle",
+      "league": "Premier League",
+      "fixtureDate": "2026-12-27T14:00:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 20:30 (Asia/Yangon)",
+      "status": "NS"
+    },
+    {
+      "id": 1010,
+      "homeTeam": "Aston Villa",
+      "awayTeam": "Brighton",
+      "league": "Premier League",
+      "fixtureDate": "2026-12-27T15:00:00.000Z",
+      "fixtureDateYangon": "27/12/2026, 21:30 (Asia/Yangon)",
+      "status": "NS"
+    }
+  ],
+  "scheduleInfo": {
+    "daily_contest_matches": 10,
+    "points_per_correct": 10,
+    "max_points": 100,
+    "fallback_prizes_stars": [500, 300, 200]
+  },
+  "prizeTiers": [],
+  "starPerPrediction": 0.5,
+  "starRewardTargetCount": 10
+}

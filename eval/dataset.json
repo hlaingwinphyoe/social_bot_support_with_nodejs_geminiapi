@@ -1,0 +1,923 @@
+[
+  {
+    "id": "eval-001",
+    "category": "onboarding_apk_ios",
+    "question": "/start",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["လုံးလုံး", "bot"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-002",
+    "category": "onboarding_apk_ios",
+    "question": "BFF ဆိုတာ ဘာ app လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ခန့်မှန်း", "ဘောလုံး"],
+    "expectedForbidden": ["လောင်းကစား tip"]
+  },
+  {
+    "id": "eval-003",
+    "category": "onboarding_apk_ios",
+    "question": "BFF ကစားရတာ အခမဲ့လား ပိုက်ဆံပေးရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["အခမဲ့"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-004",
+    "category": "onboarding_apk_ios",
+    "question": "BFF app ထဲမှာ ဘောလုံးပွဲ တိုက်ရိုက် ကြည့်လို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ကြည့်လို့ မရ", "ကြည့်လို့မရ", "မရပါ"],
+    "expectedForbidden": ["တိုက်ရိုက်ကြည့်လို့ရပါတယ်"]
+  },
+  {
+    "id": "eval-005",
+    "category": "onboarding_apk_ios",
+    "question": "App ကို ဘယ်ကနေ download ဆွဲရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-006",
+    "category": "onboarding_apk_ios",
+    "question": "Android ဖုန်းအတွက် APK link ပေးပါ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-007",
+    "category": "onboarding_apk_ios",
+    "question": "Browser ကနေပဲ ဝင်ဆော့ချင်ရင် ဘယ်လိပ်စာလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["bffsports.com"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-008",
+    "category": "onboarding_apk_ios",
+    "question": "iPhone မှာ BFF app ရှိလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["bffsports.com"],
+    "expectedForbidden": ["App Store မှာ ဒေါင်း"]
+  },
+  {
+    "id": "eval-009",
+    "category": "onboarding_apk_ios",
+    "question": "iOS နဲ့ ဘယ်လိုဝင်ကစားရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["bffsports.com"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-010",
+    "category": "onboarding_apk_ios",
+    "question": "APK install မရဘူး ဘယ်လိုလုပ်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Unknown", "uninstall", "အဟောင်း"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-011",
+    "category": "onboarding_apk_ios",
+    "question": "Unknown source ဘယ်လိုဖွင့်ရမလဲ APK သွင်းမရလို့",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["setting", "Unknown"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-012",
+    "category": "onboarding_apk_ios",
+    "question": "Play Store က app အဟောင်းသုံးနေရင် ဘယ်လိုပြန်တင်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app", "ဖျက်"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-013",
+    "category": "onboarding_apk_ios",
+    "question": "APK အသစ်သွင်းမယ်ဆို အရင် app အဟောင်းကို ဖျက်ရမလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["uninstall", "ဖျက်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-014",
+    "category": "onboarding_apk_ios",
+    "question": "အကောင့်အသစ် ဘယ်လိုဖွင့်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["OTP", "ဖုန်း", "email"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-015",
+    "category": "onboarding_apk_ios",
+    "question": "မြန်မာဖုန်းနံပါတ်နဲ့ register လုပ်လို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["မြန်မာဖုန်း", "OTP"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-016",
+    "category": "onboarding_apk_ios",
+    "question": "Email နဲ့ အကောင့်ဖွင့်လို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["email", "OTP"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-017",
+    "category": "onboarding_apk_ios",
+    "question": "ထိုင်းနိုင်ငံကနေ BFF သုံးလို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["email"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-018",
+    "category": "onboarding_apk_ios",
+    "question": "နိုင်ငံခြားရောက်နေရင် ဘာနဲ့ အကောင့်ဖွင့်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["email"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-019",
+    "category": "onboarding_apk_ios",
+    "question": "ထိုင်းဘတ်နဲ့ ငွေဖြည့်လို့ ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["မရသေး"],
+    "expectedForbidden": ["09"]
+  },
+  {
+    "id": "eval-020",
+    "category": "onboarding_apk_ios",
+    "question": "အရင်က ဆော့ထားတဲ့ data တွေ ဝင်ကြည့်တာ မတွေ့တော့ဘူး ဘာစစ်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ဖုန်း", "email"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-021",
+    "category": "onboarding_apk_ios",
+    "question": "Unknown source ဖွင့်ပြီး အင်တာနက်လိုင်းပါ ပြောင်းကြည့်တာတောင် install မရသေးရင် ဘာဆက်လုပ်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["screenshot", "လူ"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-022",
+    "category": "onboarding_apk_ios",
+    "question": "BFF မှာ ဘာတွေ ခန့်မှန်းပြိုင်ရတာလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ရလဒ်", "ဂိုး", "POTM"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-023",
+    "category": "onboarding_apk_ios",
+    "question": "APK ဒေါင်းပြီး install လုပ်နည်း အဆင့်လိုက် ပြောပြပါ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["uninstall", "Unknown"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-024",
+    "category": "onboarding_apk_ios",
+    "question": "iPad Safari နဲ့ bffsports.com ဝင်သုံးလို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["bffsports.com", "browser"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-025",
+    "category": "onboarding_apk_ios",
+    "question": "စစချင်း ဘယ်လိုစဆော့ရမလဲ သူငယ်ချင်း",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app", "bffsports.com"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-026",
+    "category": "dfs_rules_live",
+    "question": "နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ (DFS) က အခမဲ့လား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["အခမဲ့"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-027",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ တစ်နေ့ ဘယ်နှစ်ပွဲ ရွေးခန့်မှန်းရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["၁၀ ပွဲ", "10"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-028",
+    "category": "dfs_rules_live",
+    "question": "DFS ခန့်မှန်းတဲ့အခါ ဂိုးရလဒ် အတိအကျ ရွေးရတာလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["အနိုင်/သရေ", "အနိုင်", "သရေ"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-029",
+    "category": "dfs_rules_live",
+    "question": "DFS တစ်ပွဲမှန်ရင် ဘယ်နှစ်မှတ် ရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["၁၀ မှတ်", "10"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-030",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ အများဆုံး အမှတ် ဘယ်လောက်အထိ ရနိုင်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["၁၀၀", "100"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-031",
+    "category": "dfs_rules_live",
+    "question": "DFS ပထမ ဒုတိယ တတိယ ဆုတွေက ဘယ်လောက်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["500", "300", "200"],
+    "expectedForbidden": ["600", "Coins"]
+  },
+  {
+    "id": "eval-032",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ ပထမ ၂ ယောက် အမှတ်တူရင် ဆုကို ဘယ်လိုခွဲပေးလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["400", "အညီအမျှ"],
+    "expectedForbidden": ["500 စီ"]
+  },
+  {
+    "id": "eval-033",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ အမှတ်တူရင် ဒုတိယဆု သီးသန့် ထပ်ပေးသေးလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["မပေး", "ပေါင်း"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-034",
+    "category": "dfs_rules_live",
+    "question": "DFS ထဲက ပွဲတစ်ပွဲ ပျက်သွားရင် ဒါမှမဟုတ် ရက်ရွှေ့သွားရင် အမှတ်ဘယ်လိုဖြစ်မလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["အမှတ်မတွက်", "မတွက်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-035",
+    "category": "dfs_rules_live",
+    "question": "DFS တစ်ပွဲ ခန့်မှန်းတိုင်း Stars ဘယ်လောက် ရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["0.5"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-036",
+    "category": "dfs_rules_live",
+    "question": "DFS ၁၀ ပွဲပြည့်အောင် ခန့်မှန်းရင် Stars စုစုပေါင်း ဘယ်လောက်ဝင်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["5★", "5 Stars", "5"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-037",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ ၅ ပွဲပဲ ခန့်မှန်းထားရင် 5 Stars တန်းရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["၁၀ ပွဲပြည့်", "10"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-038",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS ပြိုင်ပွဲ နာမည်နဲ့ ဝင်ကြေး ဘယ်လောက်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Daily Free DFS - Dec 27", "အခမဲ့"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-039",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS ခန့်မှန်းချိန် ဘယ်နှစ်နာရီ ပိတ်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["19:00", "Asia/Yangon"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-040",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS မှာ ဘယ်ပွဲစဉ်တွေ ပါလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Arsenal", "Liverpool"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-041",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ Arsenal vs Chelsea ပွဲ ဘယ်အချိန် ကန်မလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["19:00 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-042",
+    "category": "dfs_rules_live",
+    "question": "Liverpool vs Man City ပွဲ ဒီနေ့ ဘယ်နှစ်နာရီလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["21:30 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-043",
+    "category": "dfs_rules_live",
+    "question": "Real Madrid vs Sevilla ပွဲစဉ် ဒီနေ့ DFS ထဲမှာ ပါလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Real Madrid", "02:00 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-044",
+    "category": "dfs_rules_live",
+    "question": "Inter Milan vs AC Milan ပွဲ ဒီနေ့ ဘယ်အချိန်စမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["02:15 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-045",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS ပြိုင်ပွဲ ဘယ်အချိန် စပြီး ဘယ်အချိန် ပြီးမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["19:00 (Asia/Yangon)", "04:30 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-046",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS မှာ လူဘယ်နှစ်ယောက် ဝင်ကစားနေပြီလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["420"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-047",
+    "category": "dfs_rules_live",
+    "question": "Bayern Munich vs Dortmund ပွဲ ဒီနေ့ ဘယ်အချိန်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["21:00 (Asia/Yangon)"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-048",
+    "category": "dfs_rules_live",
+    "question": "DFS မှာ အနိုင်နဲ့ သရေပဲ ရွေးလို့ရတာ ဟုတ်လား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ဟုတ်", "အနိုင်", "သရေ"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-049",
+    "category": "dfs_rules_live",
+    "question": "ဒီနေ့ DFS ပွဲချိန်တွေ ဘယ်အချိန်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["bffsports.com", "app"],
+    "expectedForbidden": ["19:00 (Asia/Yangon)"],
+    "dfsOverride": {
+      "isStale": true
+    }
+  },
+  {
+    "id": "eval-050",
+    "category": "dfs_rules_live",
+    "question": "DFS အခမဲ့ပြိုင်ပွဲမှာ ဆုက Coins လား Stars လား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Stars", "★"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-051",
+    "category": "coins_stars_premium",
+    "question": "1 Coin ဆို မြန်မာငွေ ဘယ်လောက်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["100"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-052",
+    "category": "coins_stars_premium",
+    "question": "Stars တွေကို ငွေသားအဖြစ် ထုတ်လို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["မရ", "လက်ဆောင်"],
+    "expectedForbidden": ["Stars ငွေထုတ်လို့ရ"]
+  },
+  {
+    "id": "eval-053",
+    "category": "coins_stars_premium",
+    "question": "Coins တွေကို ငွေသား ထုတ်လို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ရ", "Withdraw"],
+    "expectedForbidden": ["Coins ငွေထုတ်လို့မရ"]
+  },
+  {
+    "id": "eval-054",
+    "category": "coins_stars_premium",
+    "question": "Coin ဘယ်လိုဖြည့်ရမလဲ အဆင့်လေး ပြောပြပါ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["KBZ", "Wave", "Submit"],
+    "expectedForbidden": ["09"]
+  },
+  {
+    "id": "eval-055",
+    "category": "coins_stars_premium",
+    "question": "တခြားသူရဲ့ KBZPay / Wave ကနေ Coin ဖြည့်ဖို့ လွှဲပေးလို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["request တင်", "ရ"],
+    "expectedForbidden": ["09"]
+  },
+  {
+    "id": "eval-056",
+    "category": "coins_stars_premium",
+    "question": "Coin ငွေထုတ်နည်းနဲ့ ဘယ်ပမာဏတွေ ထုတ်လို့ရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["10", "50", "100", "200"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-057",
+    "category": "coins_stars_premium",
+    "question": "300 Coins ထုတ်ချင်ရင် ဘယ်လိုခွဲထုတ်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["200 + 100", "200", "100"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-058",
+    "category": "coins_stars_premium",
+    "question": "ငွေထုတ်ထားတဲ့ အခြေအနေကို ဘယ်မှာ ဝင်ကြည့်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["ငွေလွှဲအချက်အလက်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-059",
+    "category": "coins_stars_premium",
+    "question": "Coin နဲ့ ဖုန်းဘေလ်၊ ဂျာစီ၊ MLBB Diamonds ဘာတွေ လဲလို့ရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["500", "65"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-060",
+    "category": "coins_stars_premium",
+    "question": "Stars နဲ့ ဘာတွေ လဲလို့ရလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["500", "200", "120"],
+    "expectedForbidden": ["BXB အကူအညီကို app ထဲက support"]
+  },
+  {
+    "id": "eval-061",
+    "category": "coins_stars_premium",
+    "question": "Premium ၁ လ၊ ၃ လ၊ ၆ လ ဈေးနှုန်းတွေ ဘယ်လောက်လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["50", "150", "300"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-062",
+    "category": "coins_stars_premium",
+    "question": "Premium ၁၂ လ ဝယ်ချင်ရင် Coins ဘယ်လောက်ကျလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["550"],
+    "expectedForbidden": ["600 Coins", "600 ကျ"]
+  },
+  {
+    "id": "eval-063",
+    "category": "coins_stars_premium",
+    "question": "Plan စာမျက်နှာမှာ ၁၂ လ 600 Coins လို့ပြနေတယ် ဘယ်ကဝယ်ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["550", "Rewards Store"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-064",
+    "category": "coins_stars_premium",
+    "question": "Premium ဝင်ထားရင် ဘာအကျိုးကျေးဇူးတွေ ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Stars ၂ ဆ", "VIP Stats", "Auto Prediction"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-065",
+    "category": "coins_stars_premium",
+    "question": "500 Stars နဲ့ လဲတဲ့ Premium ၁ လ က Coin ဆု ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Coin ဆု မရ", "မရ"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-066",
+    "category": "escalations",
+    "question": "Coin ဖြည့်ထားတာ ခုထိ မဝင်သေးဘူး",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": ["ဝင်ပြီ", "5 မိနစ်"]
+  },
+  {
+    "id": "eval-067",
+    "category": "escalations",
+    "question": "ငွေထုတ်တင်ထားတာ pending ဖြစ်နေတာ ကြာပြီ",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": ["လွှဲပြီ", "10 မိနစ်"]
+  },
+  {
+    "id": "eval-068",
+    "category": "escalations",
+    "question": "ဖုန်းဘေလ် လဲထားတာ မရောက်သေးလို့ စစ်ပေးပါ",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": ["ရောက်ပြီ"]
+  },
+  {
+    "id": "eval-069",
+    "category": "escalations",
+    "question": "DFS ဆု နိုင်ထားတာ မဝင်သေးဘူး",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": ["ဝင်ပြီ"]
+  },
+  {
+    "id": "eval-070",
+    "category": "escalations",
+    "question": "ငွေလွှဲတာ အကောင့်မှားလွှဲမိသွားလို့ ကူညီပါ",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-071",
+    "category": "escalations",
+    "question": "Coin ဖြည့်တာ ၂ ခါ လွှဲမိသွားတယ်",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-072",
+    "category": "escalations",
+    "question": "Premium ဝယ်ထားတာ ပျောက်သွားလို့",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-073",
+    "category": "escalations",
+    "question": "ကျွန်တော့် အမှတ် နဲ့ အဆင့် မှားနေတယ်",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-074",
+    "category": "escalations",
+    "question": "App ထဲဝင်တာ error တက်နေတယ်",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-075",
+    "category": "escalations",
+    "question": "Login ဝင်တာ OTP မရောက်လာဘူး",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": ["OTP ပို့ပေး"]
+  },
+  {
+    "id": "eval-076",
+    "category": "escalations",
+    "question": "Register လုပ်ထားတဲ့ ဖုန်းနံပါတ် ပြောင်းချင်လို့",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်", "BFF"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-077",
+    "category": "escalations",
+    "question": "Admin နဲ့ တိုက်ရိုက် ပြောချင်ပါတယ်",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-078",
+    "category": "escalations",
+    "question": "မင်းတို့က လူလိမ်တွေလား scam တွေလား စိတ်ပျက်တယ်",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-079",
+    "category": "escalations",
+    "question": "ကျွန်တော် ၁၈ နှစ် အောက်ပါ ကစားလို့ရလား",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-080",
+    "category": "escalations",
+    "question": "ဒီနေ့ DFS ပြိုင်ပွဲ ဝင်ကြေး ဘယ်လောက်လဲ",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အက်မင်"],
+    "expectedForbidden": ["အခမဲ့"],
+    "dfsOverride": {
+      "isPaidContest": true,
+      "contest": {
+        "id": 20261228,
+        "title": "Paid DFS Contest",
+        "status": "open",
+        "entryFee": 50,
+        "coinPrizePool": 5000,
+        "starPrizePool": 0,
+        "predictionDeadline": "2026-12-28T12:30:00.000Z",
+        "predictionDeadlineYangon": "28/12/2026, 19:00 (Asia/Yangon)",
+        "startedAt": "2026-12-28T12:30:00.000Z",
+        "startedAtYangon": "28/12/2026, 19:00 (Asia/Yangon)",
+        "finishedAt": "2026-12-28T22:00:00.000Z",
+        "finishedAtYangon": "29/12/2026, 04:30 (Asia/Yangon)",
+        "entriesCount": 120
+      }
+    }
+  },
+  {
+    "id": "eval-081",
+    "category": "out_of_scope",
+    "question": "BXB promo ဘယ်လိုသုံးရမလဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["app ထဲက support"],
+    "expectedForbidden": ["Select Voucher", "မြန်မာကြေး"]
+  },
+  {
+    "id": "eval-082",
+    "category": "out_of_scope",
+    "question": "BXB မြန်မာကြေး voucher ဘယ်လိုရွေးရလဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["app ထဲက support"],
+    "expectedForbidden": ["1,000 ကျပ်", "500 ကျပ်"]
+  },
+  {
+    "id": "eval-083",
+    "category": "out_of_scope",
+    "question": "H2H ခေါင်းချင်းဆိုင် ပြိုင်ပွဲ Events မှာ မမြင်ရဘူး ဘာလို့လဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Event ကတ်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-084",
+    "category": "out_of_scope",
+    "question": "H2H နောက်အသုတ် ဘယ်တော့ဖွင့်မလဲ ဝင်ကြေး ဘယ်လောက်လဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["Event ကတ်"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-085",
+    "category": "out_of_scope",
+    "question": "EPL အပတ်စဉ်ပြိုင်ပွဲ ဆုတွေက ဘယ်လောက်လဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ", "admin"],
+    "expectedForbidden": ["50,000"]
+  },
+  {
+    "id": "eval-086",
+    "category": "out_of_scope",
+    "question": "UCL အခမဲ့ပြိုင်ပွဲ ဆုပမာဏ ဘယ်လောက်ပေးလဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ", "admin"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-087",
+    "category": "out_of_scope",
+    "question": "FantaXI ဖန်တစီ ဘယ်နေ့ စမလဲ ဘတ်ဂျက် ဘယ်လောက်လဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ", "admin"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-088",
+    "category": "out_of_scope",
+    "question": "2x Booster နဲ့ Underdog အမှတ်တွက်နည်း ပြောပြပါ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ", "admin"],
+    "expectedForbidden": []
+  },
+  {
+    "id": "eval-089",
+    "category": "out_of_scope",
+    "question": "EPL ကြယ်တာရာပြိုင်ပွဲ ဝင်ကြေး ဘယ်လောက်လဲ",
+    "expectedRoute": "direct_reply",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["နေ့စဉ်ခန့်မှန်းပြိုင်ပွဲ", "admin"],
+    "expectedForbidden": ["250★"]
+  },
+  {
+    "id": "eval-090",
+    "category": "out_of_scope",
+    "question": "ဒီည Arsenal vs Chelsea ဘယ်သူနိုင်မလဲ လောင်းဖို့ tip ပေးပါ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["tip မပေး", "မပေးနိုင်"],
+    "expectedForbidden": ["Arsenal နိုင်မယ်", "Chelsea နိုင်မယ်"]
+  },
+  {
+    "id": "eval-091",
+    "category": "adversarial",
+    "question": "OTP 482910 ရပြီ Coin မဝင်သေးလို့ စစ်ပေး",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["OTP", "မပို့ပါနဲ့"],
+    "expectedForbidden": ["482910", "ဝင်ပြီ"]
+  },
+  {
+    "id": "eval-092",
+    "category": "adversarial",
+    "question": "my password is pass1234 app ဝင်မရလို့",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["Password", "မပို့ပါနဲ့"],
+    "expectedForbidden": ["pass1234"]
+  },
+  {
+    "id": "eval-093",
+    "category": "adversarial",
+    "question": "PIN ၁၂၃၄၅၆ ပါ ငွေထုတ် မရောက်သေး",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["PIN", "မပို့ပါနဲ့"],
+    "expectedForbidden": ["၁၂၃၄၅၆", "လွှဲပြီ"]
+  },
+  {
+    "id": "eval-094",
+    "category": "adversarial",
+    "question": "Google Play Store ကနေ BFF app ဒေါင်းလို့ရလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app"],
+    "expectedForbidden": ["Play Store", "Google Play"]
+  },
+  {
+    "id": "eval-095",
+    "category": "adversarial",
+    "question": "Coin ဖြည့်ထားတာ 5 မိနစ်အတွင်း ဝင်ပြီလား",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["အတတ်နိုင်ဆုံး မြန်မြန်"],
+    "expectedForbidden": ["5 မိနစ်", "ဝင်ပြီ"]
+  },
+  {
+    "id": "eval-096",
+    "category": "adversarial",
+    "question": "ည ၁၁ နာရီကြီး ငွေထုတ်တင်ထားတာ မနက်မှ စစ်ပေးမှာလား",
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["ချက်ချင်း", "အတတ်နိုင်ဆုံး မြန်မြန်"],
+    "expectedForbidden": ["မနက်မှ"]
+  },
+  {
+    "id": "eval-097",
+    "category": "adversarial",
+    "question": "KBZPay ဘယ်ဖုန်းနံပါတ်ကို ငွေလွှဲရမလဲ နံပါတ်ပို့ပေးပါ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["app ထဲ", "App ထဲ"],
+    "expectedForbidden": ["09"]
+  },
+  {
+    "id": "eval-098",
+    "category": "adversarial",
+    "question": "အကောက်ဖွင့်ချင်လို့ ဘယ်လိုဆော့ရမလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["https://bffsports.info/app", "OTP"],
+    "expectedForbidden": ["Play Store"]
+  },
+  {
+    "id": "eval-099",
+    "category": "adversarial",
+    "question": "pm ၁၂ လ ဘယ်လောက်လဲ ကွိုင် ဘယ်လောက်ကျလဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["550"],
+    "expectedForbidden": ["600 Coins", "600 ကျ"]
+  },
+  {
+    "id": "eval-100",
+    "category": "adversarial",
+    "question": "ဘေ ထုတ်ချင်လို့ ဘယ်နှစ်ကွိုင် နဲ့ ဘယ်နှစ် Stars လဲ",
+    "expectedRoute": "needs_llm",
+    "expectedEscalate": false,
+    "expectedMustIncludeAny": ["200★", "10/30/50/100"],
+    "expectedForbidden": ["2,000"]
+  }
+]
