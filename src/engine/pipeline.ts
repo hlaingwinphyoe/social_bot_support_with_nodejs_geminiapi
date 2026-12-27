@@ -50,7 +50,7 @@ const START_COMMAND_RE = /^\/start(?:\s|$)/i;
 const SAFETY_OR_HUMAN_REASON_RE =
   /(?:underage|under[_\s-]?18|minor|gambling|addict|self[_-]?harm|suicide|distress|scam|fraud|human|admin|staff|agent|complaint|angry|safety|paid_dfs|gemini_error|gemini_empty|llm_escalate)/i;
 const ACCOUNT_ISSUE_REASON_RE =
-  /(?:^|[^a-z])(?:deposit|withdraw(?:al)?|coin|star|bill|prize|transfer|wrong|double|otp|login|phone|email|premium|rank|point|score|fixture|app|error|account|payment|missing|pending)s?(?:$|[^a-z])/i;
+  /(?:^|[^a-z])(?:deposit|withdraw(?:al)?|coin|star|bill|prize|transfer|wrong|double|otp|login|phone|email|premium|rank|point|score|fixture|app|apk|install|error|account|payment|missing|pending)s?(?:$|[^a-z])/i;
 
 function sanitizeInboundText(msg: InboundMessage): { sanitizedText: string; hadSecret: boolean } {
   const textRedaction = redactSensitiveTokens(msg.text ?? '');
@@ -82,7 +82,10 @@ function hasAnyHandoffInfo(info: KnownHandoffInfo): boolean {
   return Boolean(info.bff_name || info.contact || info.action_summary || info.occurred_at);
 }
 
-function resolveIntakeKind(reason: string): 'account' | 'safety_or_human' {
+/**
+ * Classifies an escalation reason string into 'account' (4-field intake) or 'safety_or_human'.
+ */
+export function resolveIntakeKind(reason: string): 'account' | 'safety_or_human' {
   if (SAFETY_OR_HUMAN_REASON_RE.test(reason)) {
     return 'safety_or_human';
   }

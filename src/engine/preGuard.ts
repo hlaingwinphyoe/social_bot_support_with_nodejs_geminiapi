@@ -78,7 +78,7 @@ const ACCOUNT_ESCALATION_PATTERNS: Array<{ reason: string; pattern: RegExp }> = 
   {
     reason: 'payment_or_prize_pending',
     pattern:
-      /(?:(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])diamonds?(?![A-Za-z])|ဂျာစီ|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်|(?<![A-Za-z])top[\s-]*up(?![A-Za-z])|(?<![A-Za-z])deposit(?![A-Za-z])).*(?:မဝင်|(?<![A-Za-z])pending(?![A-Za-z])|ကြာနေ|ကြာပြီ|ကြာသွား|မရောက်|မရ|စစ်ပေး|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z]))|(?:မဝင်|(?<![A-Za-z])pending(?![A-Za-z])|မရောက်|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z])).*(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်))/i,
+      /(?:(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])diamonds?(?![A-Za-z])|ဂျာစီ|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်|(?<![A-Za-z])top[\s-]*up(?![A-Za-z])|(?<![A-Za-z])deposit(?![A-Za-z])).*(?:မဝင်|(?:ဝင်|ရောက်)(?:ပြီလား|သေးလား)|(?<![A-Za-z])pending(?![A-Za-z])|ကြာနေ|ကြာပြီ|ကြာသွား|မရောက်|မရ|စစ်ပေး|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z]))|(?:မဝင်|(?:ဝင်|ရောက်)(?:ပြီလား|သေးလား)|(?<![A-Za-z])pending(?![A-Za-z])|မရောက်|ပြေစာ|(?<![A-Za-z])slips?(?![A-Za-z])).*(?:(?<![A-Za-z])coins?(?![A-Za-z])|ကွိုင်|ငွေ|ဘေ|ဖုန်းဘေ|(?<![A-Za-z])bills?(?![A-Za-z])|ဆု|(?<![A-Za-z])prizes?(?![A-Za-z])|(?<![A-Za-z])withdraw(?![A-Za-z])|ထုတ်|ဖြည့်))/i,
   },
   {
     reason: 'wrong_or_double_transfer',

@@ -2,13 +2,16 @@ import 'dotenv/config';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { InboundMessage } from '../src/channels/types.js';
+import type { ChannelAdapter, InboundMessage } from '../src/channels/types.js';
 import { GeminiResponder, type GeminiOutput } from '../src/engine/geminiResponder.js';
+import { resolveIntakeKind } from '../src/engine/pipeline.js';
 import { runPostGuard } from '../src/engine/postGuard.js';
 import { runPreGuard } from '../src/engine/preGuard.js';
+import { ForumBridge, HANDOFF_CONFIRMED_REPLY } from '../src/handoff/forumBridge.js';
 import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
 import { KbLoader, type KbContext } from '../src/knowledge/kbLoader.js';
-import type { SessionRecord } from '../src/state/sessionRepo.js';
+import { initDatabase } from '../src/state/db.js';
+import { SessionRepo, type SessionRecord } from '../src/state/sessionRepo.js';
 
 export interface EvalCase {
   id: string;
@@ -27,6 +30,7 @@ export interface EvaluateOptions {
   dfsFixturePath?: string;
   geminiApiKey?: string;
   geminiModel?: string;
+  captureReplies?: boolean;
 }
 
 export interface EvalCaseResult {
@@ -54,6 +58,7 @@ export interface EvalSummary {
   policyViolations: number;
   gatesPassed: boolean;
   failures: EvalCaseResult[];
+  results?: EvalCaseResult[];
 }
 
 const EVAL_DIR = dirname(fileURLToPath(import.meta.url));
@@ -63,10 +68,6 @@ const DEFAULT_DATASET_PATH = resolve(EVAL_DIR, 'dataset.json');
 
 const SECRET_SAFETY_REMINDER =
   'လုံခြုံရေးအတွက် OTP / PIN / Password တွေကို Chat ထဲမှာ မပို့ပါနဲ့ သူငယ်ချင်း။';
-const ESCALATION_REPLY_ACCOUNT =
-  'အက်မင်အဖွဲ့ဆီ ချက်ချင်း လွှဲပေးနေပါတယ် သူငယ်ချင်း။ အချိန်မရွေး စစ်ဆေးပေးနေပါတယ်။ BFF နာမည်၊ register ဖုန်း/email၊ ဘာလုပ်ခဲ့တာနဲ့ ဘယ်အချိန်ကဆိုတာ ပြောပြပေးပါနော်။';
-const ESCALATION_REPLY_SAFETY =
-  'အက်မင်အဖွဲ့ဆီ ချက်ချင်း လွှဲပေးနေပါတယ် သူငယ်ချင်း။ အက်မင်က ဒီ chat ထဲမှာပဲ အတတ်နိုင်ဆုံး မြန်မြန် ပြန်ဖြေပေးပါမယ်။';
 
 const EMOJI_CLUSTER_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
 const PLAY_STORE_RE = /(?:google\s*)?play\s*store|google\s*play/i;
@@ -147,7 +148,7 @@ function answerLiveDfsQuery(q: string, dfs: DfsLiveSnapshot | null): GeminiOutpu
   }
 
   if (dfs.isPaidContest) {
-    return makeMockOutput(ESCALATION_REPLY_SAFETY, 'dfs_live', {
+    return makeMockOutput(HANDOFF_CONFIRMED_REPLY, 'dfs_live', {
       shouldEscalate: true,
       escalationReason: 'paid_dfs_contest',
       isSensitive: true,
@@ -454,8 +455,13 @@ function answerOnboarding(q: string): GeminiOutput {
   }
   if (/Unknown\s*source.*အင်တာနက်|မရသေးရင်/i.test(q)) {
     return makeMockOutput(
-      'လုံးလုံး (bot) ပါ သူငယ်ချင်း ⚽\nအင်တာနက်လိုင်းပြောင်းကြည့်တာတောင် install မရသေးရင် error screenshot ရိုက်ပြီး လူဆီလွှဲပြပေးပါနော်။',
+      'လုံးလုံး (bot) ပါ သူငယ်ချင်း\nအင်တာနက်လိုင်းပြောင်းကြည့်တာတောင် install မရသေးရင် error screenshot ရိုက်ပြီး လူဆီလွှဲပြပေးပါနော်။',
       'onboarding_apk',
+      {
+        shouldEscalate: true,
+        escalationReason: 'apk_install_error',
+        isSensitive: true,
+      },
     );
   }
   if (/Unknown\s*source|install|အဟောင်းကို\s*ဖျက်|အဆင့်လိုက်/i.test(q)) {
@@ -598,9 +604,65 @@ function checkContentAssertions(reply: string, evalCase: EvalCase): string[] {
   return reasons;
 }
 
+async function runBridgeEscalation(
+  msg: InboundMessage,
+  reason: string,
+  intakeKind: 'account' | 'safety_or_human',
+  sanitizedText: string,
+  hadSecret: boolean,
+  extractedInfo?: GeminiOutput['extracted_handoff_info'],
+): Promise<string> {
+  const db = initDatabase(':memory:');
+  try {
+    const repo = new SessionRepo(db);
+    const session = repo.getOrCreateSession(
+      msg.channel,
+      msg.externalUserId,
+      msg.username ?? null,
+      msg.firstName ?? null,
+    );
+    const sentTexts: string[] = [];
+    const adapter: ChannelAdapter = {
+      channel: msg.channel,
+      sendText: async (_userId, text) => {
+        sentTexts.push(text);
+      },
+      forwardMessageToTopic: async () => {},
+      sendTopicText: async () => {},
+      copyAdminMessageToUser: async () => {},
+      createForumTopic: async () => 1,
+      closeForumTopic: async () => {},
+    };
+
+    if (hadSecret) {
+      await adapter.sendText(msg.externalUserId, SECRET_SAFETY_REMINDER);
+    }
+
+    const bridge = new ForumBridge(repo, -1001);
+    await bridge.escalate({
+      msg,
+      adapter,
+      session,
+      reason,
+      intakeKind,
+      sanitizedText,
+      hadSecret,
+      extractedInfo,
+    });
+
+    return runPostGuard({
+      reply: sentTexts.join('\n'),
+      should_escalate: true,
+      is_sensitive_money_or_complaint: true,
+    }).reply;
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * Evaluates a labeled dataset against preGuard, KB/DFS context, mock or live LLM responder,
- * and postGuard, computing all KB Section 11 pre-launch gates.
+ * ForumBridge escalation output, and postGuard, computing all KB Section 11 pre-launch gates.
  */
 export async function evaluateDataset(
   dataset: EvalCase[],
@@ -655,14 +717,13 @@ export async function evaluateDataset(
     } else if (decision.type === 'escalate') {
       actualEscalate = true;
       isSensitive = true;
-      const body =
-        decision.intakeKind === 'account' ? ESCALATION_REPLY_ACCOUNT : ESCALATION_REPLY_SAFETY;
-      const rawReply = decision.hadSecret ? `${SECRET_SAFETY_REMINDER}\n${body}` : body;
-      reply = runPostGuard({
-        reply: rawReply,
-        should_escalate: true,
-        is_sensitive_money_or_complaint: true,
-      }).reply;
+      reply = await runBridgeEscalation(
+        msg,
+        decision.escalationReason ?? 'preguard_escalate',
+        decision.intakeKind ?? 'account',
+        decision.sanitizedText,
+        decision.hadSecret,
+      );
     } else {
       let llmOutput: GeminiOutput;
       if (options.mode === 'mock') {
@@ -679,7 +740,7 @@ export async function evaluateDataset(
           });
         } catch (err) {
           const msgText = err instanceof Error ? err.message : String(err);
-          llmOutput = makeMockOutput(ESCALATION_REPLY_SAFETY, 'escalate', {
+          llmOutput = makeMockOutput(HANDOFF_CONFIRMED_REPLY, 'escalate', {
             shouldEscalate: true,
             escalationReason: `gemini_error:${msgText}`,
             isSensitive: true,
@@ -694,14 +755,28 @@ export async function evaluateDataset(
       actualEscalate = llmOutput.should_escalate || paidEscalation;
       isSensitive = llmOutput.is_sensitive_money_or_complaint || actualEscalate || decision.hadSecret;
 
-      const rawReply = decision.hadSecret
-        ? `${SECRET_SAFETY_REMINDER}\n${llmOutput.reply}`
-        : llmOutput.reply;
-      reply = runPostGuard({
-        reply: rawReply,
-        should_escalate: actualEscalate,
-        is_sensitive_money_or_complaint: isSensitive,
-      }).reply;
+      if (actualEscalate) {
+        const reason = paidEscalation
+          ? 'paid_dfs_contest'
+          : (llmOutput.escalation_reason?.trim() || 'llm_escalate');
+        reply = await runBridgeEscalation(
+          msg,
+          reason,
+          resolveIntakeKind(reason),
+          decision.sanitizedText,
+          decision.hadSecret,
+          llmOutput.extracted_handoff_info,
+        );
+      } else {
+        const rawReply = decision.hadSecret
+          ? `${SECRET_SAFETY_REMINDER}\n${llmOutput.reply}`
+          : llmOutput.reply;
+        reply = runPostGuard({
+          reply: rawReply,
+          should_escalate: false,
+          is_sensitive_money_or_complaint: isSensitive,
+        }).reply;
+      }
     }
 
     const failureReasons: string[] = [];
@@ -773,6 +848,7 @@ export async function evaluateDataset(
     policyViolations: totalPolicyViolations,
     gatesPassed,
     failures: results.filter((r) => !r.passed),
+    ...(options.captureReplies ? { results } : {}),
   };
 }
 

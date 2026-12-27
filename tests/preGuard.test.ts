@@ -215,6 +215,33 @@ describe('preGuard', () => {
       null,
     );
     expect(remainingCoins.type).toBe('needs_llm');
+
+    const dfsStarsEarned = runPreGuard(
+      mkMsg({ text: 'DFS ၁၀ ပွဲပြည့်အောင် ခန့်မှန်းရင် Stars စုစုပေါင်း ဘယ်လောက်ဝင်လဲ' }),
+      baseSession,
+      null,
+    );
+    expect(dfsStarsEarned.type).toBe('needs_llm');
+  });
+
+  it('escalates Coin/withdrawal arrival status questions like eval-095 with account intake', () => {
+    const coinArrival = runPreGuard(
+      mkMsg({ text: 'Coin ဖြည့်ထားတာ 5 မိနစ်အတွင်း ဝင်ပြီလား' }),
+      baseSession,
+      null,
+    );
+    expect(coinArrival.type).toBe('escalate');
+    expect(coinArrival.intakeKind).toBe('account');
+    expect(coinArrival.escalationReason).toBe('payment_or_prize_pending');
+
+    const withdrawArrival = runPreGuard(
+      mkMsg({ text: 'ငွေထုတ်ထားတာ ရောက်သေးလား' }),
+      baseSession,
+      null,
+    );
+    expect(withdrawArrival.type).toBe('escalate');
+    expect(withdrawArrival.intakeKind).toBe('account');
+    expect(withdrawArrival.escalationReason).toBe('payment_or_prize_pending');
   });
 
   it('escalates paid DFS contest/entry/prize queries when dfs.isPaidContest is true', () => {

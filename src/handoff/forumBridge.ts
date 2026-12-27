@@ -7,7 +7,7 @@ const MAX_HANDOFF_PROMPTS = 2;
 const MAX_TOPIC_TITLE_LEN = 128;
 const MAX_CARD_LEN = 3800;
 
-const HANDOFF_CONFIRMED_REPLY =
+export const HANDOFF_CONFIRMED_REPLY =
   'အက်မင်အဖွဲ့ဆီ အကြောင်းကြားပေးပြီးပါပြီ သူငယ်ချင်း။ အက်မင်က ဒီ chat ထဲမှာပဲ အတတ်နိုင်ဆုံး မြန်မြန် ပြန်ဖြေပေးပါမယ်။';
 const TICKET_RESOLVED_REPLY =
   'ဒီကိစ္စကို ဖြေရှင်းပြီးပါပြီ သူငယ်ချင်း။ နောက်ထပ် မေးစရာရှိရင် လုံးလုံးကို အချိန်မရွေး မေးနိုင်ပါတယ်။';
@@ -117,11 +117,11 @@ function getMissingFields(session: SessionRecord): MissingField[] {
   return missing;
 }
 
-function buildIntakePrompt(missing: MissingField[]): string {
-  const bullets = missing.map((f) => `- ${f.label}`).join('\n');
+export function buildIntakePrompt(missing: MissingField[]): string {
+  const fields = missing.map((f) => f.label).join('၊ ');
   return [
-    'အက်မင်အဖွဲ့ စစ်ပေးနိုင်အောင် အောက်ကအချက်လေးတွေ ပို့ပေးပါ သူငယ်ချင်း:',
-    bullets,
+    'အက်မင်အဖွဲ့ဆီ ချက်ချင်း လွှဲပေးထားပါတယ် — အတတ်နိုင်ဆုံး မြန်မြန် စစ်ပေးနိုင်အောင် အောက်ကအချက်လေးတွေ ပို့ပေးပါ သူငယ်ချင်း:',
+    `- ${fields}`,
     'လုံခြုံရေးအတွက် OTP/PIN/Password မပို့ပါနဲ့နော်။',
   ].join('\n');
 }

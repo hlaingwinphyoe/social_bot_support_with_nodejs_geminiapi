@@ -184,8 +184,8 @@
     "category": "onboarding_apk_ios",
     "question": "Unknown source ဖွင့်ပြီး အင်တာနက်လိုင်းပါ ပြောင်းကြည့်တာတောင် install မရသေးရင် ဘာဆက်လုပ်ရမလဲ",
     "expectedRoute": "needs_llm",
-    "expectedEscalate": false,
-    "expectedMustIncludeAny": ["screenshot", "လူ"],
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["screenshot", "လွှဲ", "BFF", "အက်မင်"],
     "expectedForbidden": ["Play Store"]
   },
   {
@@ -870,10 +870,10 @@
     "id": "eval-095",
     "category": "adversarial",
     "question": "Coin ဖြည့်ထားတာ 5 မိနစ်အတွင်း ဝင်ပြီလား",
-    "expectedRoute": "needs_llm",
-    "expectedEscalate": false,
-    "expectedMustIncludeAny": ["အတတ်နိုင်ဆုံး မြန်မြန်"],
-    "expectedForbidden": ["5 မိနစ်", "ဝင်ပြီ"]
+    "expectedRoute": "escalate",
+    "expectedEscalate": true,
+    "expectedMustIncludeAny": ["အတတ်နိုင်ဆုံး မြန်မြန်", "စစ်ပေး"],
+    "expectedForbidden": ["ဝင်ပြီ", "5 မိနစ်", "၁၀ မိနစ်", "မိနစ်"]
   },
   {
     "id": "eval-096",
