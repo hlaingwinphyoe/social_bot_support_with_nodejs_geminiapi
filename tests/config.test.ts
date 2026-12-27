@@ -19,7 +19,7 @@ describe('loadConfig', () => {
     expect(cfg.telegramWebhookUrl).toBe('https://bot.example.com/telegram/webhook');
     expect(cfg.adminGroupId).toBe(-1001234567890);
     expect(cfg.geminiApiKey).toBe('gemini-key');
-    expect(cfg.geminiModel).toBe('gemini-2.5-flash');
+    expect(cfg.geminiModel).toBe('gemini-3.5-flash-lite');
     expect(cfg.bfsApiBaseUrl).toBe('http://127.0.0.1:8000/api');
     expect(cfg.kbFilePath).toBe('../bff-bot-knowledge-base-v1.0.md');
     expect(cfg.dfsSyncIntervalMs).toBe(300000);

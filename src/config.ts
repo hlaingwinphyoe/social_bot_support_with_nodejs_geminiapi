@@ -22,7 +22,7 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().refine((n) => n !== 0, 'ADMIN_GROUP_ID cannot be 0')),
   GEMINI_API_KEY: nonEmptyEnvString(),
-  GEMINI_MODEL: optionalStringWithDefault('gemini-2.5-flash'),
+  GEMINI_MODEL: optionalStringWithDefault('gemini-3.5-flash-lite'),
   BFS_API_BASE_URL: z.string().trim().url(),
   KB_FILE_PATH: optionalStringWithDefault('../bff-bot-knowledge-base-v1.0.md'),
   DFS_SYNC_INTERVAL_MS: optionalIntWithDefault(300000),

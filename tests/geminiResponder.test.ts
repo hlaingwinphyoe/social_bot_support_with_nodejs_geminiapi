@@ -77,7 +77,7 @@ describe('GeminiResponder', () => {
     }));
     const responder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: { models: { generateContent } },
     });
 
@@ -92,7 +92,7 @@ describe('GeminiResponder', () => {
     expect(out).toEqual(GeminiOutputSchema.parse(validPayload));
     expect(generateContent).toHaveBeenCalledOnce();
     const callArg = generateContent.mock.calls[0]![0];
-    expect(callArg.model).toBe('gemini-2.5-flash');
+    expect(callArg.model).toBe('gemini-3.5-flash-lite');
     expect(callArg.config.temperature).toBe(0.15);
     expect(callArg.config.responseMimeType).toBe('application/json');
     expect(callArg.config.responseJsonSchema).toBeDefined();
@@ -133,7 +133,7 @@ describe('GeminiResponder', () => {
     }));
     const responder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: { models: { generateContent } },
     });
 
@@ -221,7 +221,7 @@ describe('GeminiResponder', () => {
     const fakeClient = { models: { generateContent: vi.fn(async () => ({ text: 'not-json' })) } };
     const responder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: fakeClient,
     });
 
@@ -240,7 +240,7 @@ describe('GeminiResponder', () => {
     const emptyClient = { models: { generateContent: vi.fn(async () => ({ text: '' })) } };
     const emptyResponder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: emptyClient,
     });
     await expect(
@@ -262,7 +262,7 @@ describe('GeminiResponder', () => {
     };
     const badShapeResponder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: badShapeClient,
     });
     await expect(
@@ -284,7 +284,7 @@ describe('GeminiResponder', () => {
     };
     const responder = new GeminiResponder({
       apiKey: 'k',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       client: hangingClient,
       timeoutMs: 30,
     });

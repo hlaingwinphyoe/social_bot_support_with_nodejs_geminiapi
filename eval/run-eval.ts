@@ -693,7 +693,7 @@ export async function evaluateDataset(
     }
     liveResponder = new GeminiResponder({
       apiKey,
-      model: options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-2.5-flash',
+      model: options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
     });
   }
 
