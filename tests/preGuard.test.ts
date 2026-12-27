@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import { redactSensitiveTokens, runPreGuard } from '../src/engine/preGuard.js';
+import type { InboundMessage } from '../src/channels/types.js';
+import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
+import type { SessionRecord } from '../src/state/sessionRepo.js';
+
+const baseSession: SessionRecord = {
+  channel: 'telegram',
+  external_user_id: '1',
+  username: null,
+  first_name: 'Mg',
+  mode: 'BOT',
+  active_topic_id: null,
+  escalation_reason: null,
+  handoff_bff_name: null,
+  handoff_contact: null,
+  handoff_action: null,
+  handoff_time: null,
+  handoff_prompt_count: 0,
+  disclosed_bot: 0,
+  created_at: '',
+  updated_at: '',
+};
+
+const mkMsg = (overrides: Partial<InboundMessage>): InboundMessage => ({
+  channel: 'telegram',
+  externalUserId: '1',
+  firstName: 'Mg',
+  contentType: 'text',
+  text: '',
+  messageId: '10',
+  receivedAt: Date.now(),
+  ...overrides,
+});
+
+const paidDfsSnapshot: DfsLiveSnapshot = {
+  syncedAt: new Date().toISOString(),
+  isStale: false,
+  isPaidContest: true,
+  useKbPrizeFallback: false,
+  contest: {
+    id: 101,
+    title: 'Paid DFS',
+    status: 'open',
+    entryFee: 50,
+    coinPrizePool: 5000,
+    starPrizePool: 0,
+    predictionDeadline: null,
+    predictionDeadlineYangon: null,
+    startedAt: null,
+    startedAtYangon: null,
+    finishedAt: null,
+    finishedAtYangon: null,
+    entriesCount: 10,
+  },
+  fixtures: [],
+  scheduleInfo: null,
+  prizeTiers: [],
+  starPerPrediction: 0.5,
+  starRewardTargetCount: 10,
+};
+
+describe('preGuard', () => {
+  it('redacts unsolicited OTP/PIN tokens from text and captions', () => {
+    const res = redactSensitiveTokens('OTP 482910 ရောက်နေပြီ pin: 1234');
+    expect(res.hadSecret).toBe(true);
+    expect(res.sanitized).not.toContain('482910');
+    expect(res.sanitized).not.toContain('1234');
+    expect(res.sanitized).toContain('[REDACTED]');
+  });
+
+  it('redacts Burmese keyword codes and password phrases without redacting normal password questions', () => {
+    const secret = redactSensitiveTokens('ကုဒ် 918273 password: MyPass99');
+    expect(secret.hadSecret).toBe(true);
+    expect(secret.sanitized).not.toContain('918273');
+    expect(secret.sanitized).not.toContain('MyPass99');
+
+    const safeQuestion = redactSensitiveTokens('password မေ့သွားလို့ ဘယ်လိုပြန်ဝင်ရမလဲ');
+    expect(safeQuestion.hadSecret).toBe(false);
+    expect(safeQuestion.sanitized).toContain('မေ့သွားလို့');
+  });
+
+  it('handles /start with bot disclosure greeting', () => {
+    const d = runPreGuard(mkMsg({ text: '/start' }), baseSession, null);
+    expect(d.type).toBe('direct_reply');
+    expect(d.reply).toContain('လုံးလုံး');
+    expect(d.reply).toContain('bot');
+  });
+
+  it('asks for text on voice/other message and clarifies plain photo in BOT mode', () => {
+    const voice = runPreGuard(mkMsg({ contentType: 'voice' }), baseSession, null);
+    expect(voice.type).toBe('direct_reply');
+    expect(voice.reply).toContain('စာနဲ့');
+
+    const other = runPreGuard(mkMsg({ contentType: 'other' }), baseSession, null);
+    expect(other.type).toBe('direct_reply');
+    expect(other.reply).toContain('စာနဲ့');
+
+    const photo = runPreGuard(mkMsg({ contentType: 'photo', mediaFileId: 'f1' }), baseSession, null);
+    expect(photo.type).toBe('direct_reply');
+    expect(photo.reply).toContain('ဘာအတွက်');
+  });
+
+  it('escalates deposit screenshot caption with account intake and escalates explicit human request with safety_or_human', () => {
+    const slip = runPreGuard(
+      mkMsg({ contentType: 'photo', caption: 'ကွိုင်ဖြည့် ပြေစာ', mediaFileId: 'f2' }),
+      baseSession,
+      null,
+    );
+    expect(slip.type).toBe('escalate');
+    expect(slip.intakeKind).toBe('account');
+    expect(slip.forwardMedia).toBe(true);
+
+    const human = runPreGuard(mkMsg({ text: 'အက်မင်နဲ့ ပြောချင်တယ်' }), baseSession, null);
+    expect(human.type).toBe('escalate');
+    expect(human.intakeKind).toBe('safety_or_human');
+  });
+
+  it('escalates KB Section 3 account issues (missing coin/prize, wrong transfer, app error, OTP/phone change) and safety issues', () => {
+    const missingCoin = runPreGuard(mkMsg({ text: 'ကွိုင် ဖြည့်ထားတာ မဝင်သေးဘူး' }), baseSession, null);
+    expect(missingCoin.type).toBe('escalate');
+    expect(missingCoin.intakeKind).toBe('account');
+
+    const wrongTransfer = runPreGuard(mkMsg({ text: 'ငွေ ၂ ခါလွှဲမိသွားတယ်' }), baseSession, null);
+    expect(wrongTransfer.type).toBe('escalate');
+    expect(wrongTransfer.intakeKind).toBe('account');
+
+    const otpFail = runPreGuard(mkMsg({ text: 'OTP မရဘူး ဖုန်းနံပါတ် ပြောင်းချင်တယ်' }), baseSession, null);
+    expect(otpFail.type).toBe('escalate');
+    expect(otpFail.intakeKind).toBe('account');
+
+    const underage = runPreGuard(mkMsg({ text: 'ကျွန်တော် အသက် ၁၈ နှစ်အောက်ပါ' }), baseSession, null);
+    expect(underage.type).toBe('escalate');
+    expect(underage.intakeKind).toBe('safety_or_human');
+  });
+
+  it('escalates paid DFS contest/entry/prize queries when dfs.isPaidContest is true', () => {
+    const paidQuery = runPreGuard(
+      mkMsg({ text: 'ဒီနေ့ DFS ပြိုင်ပွဲ ဝင်ကြေးနဲ့ ဆုကြေး ဘယ်လောက်လဲ' }),
+      baseSession,
+      paidDfsSnapshot,
+    );
+    expect(paidQuery.type).toBe('escalate');
+
+    const freeDfsSnapshot: DfsLiveSnapshot = { ...paidDfsSnapshot, isPaidContest: false };
+    const freeQuery = runPreGuard(
+      mkMsg({ text: 'ဒီနေ့ DFS ပြိုင်ပွဲ ဝင်ကြေးနဲ့ ဆုကြေး ဘယ်လောက်လဲ' }),
+      baseSession,
+      freeDfsSnapshot,
+    );
+    expect(freeQuery.type).toBe('needs_llm');
+  });
+
+  it('deflects BXB/H2H/Weekly/FantaXI directly without escalating', () => {
+    const bxb = runPreGuard(mkMsg({ text: 'BXB promo ဘယ်လိုသုံးရမလဲ' }), baseSession, null);
+    expect(bxb.type).toBe('direct_reply');
+    expect(bxb.reply).toContain('app ထဲက support');
+
+    const h2h = runPreGuard(mkMsg({ text: 'H2H ပြိုင်ပွဲ ဘာလို့မပေါ်တာလဲ' }), baseSession, null);
+    expect(h2h.type).toBe('direct_reply');
+    expect(h2h.reply).toContain('Event ကတ်');
+
+    const weekly = runPreGuard(mkMsg({ text: 'EPL အပတ်စဉ် ဆုကြေးဘယ်လောက်လဲ' }), baseSession, null);
+    expect(weekly.type).toBe('direct_reply');
+    expect(weekly.reply).toContain('DFS');
+    expect(weekly.reply).toContain('admin');
+
+    const fantaxi = runPreGuard(mkMsg({ text: 'FantaXI ဘယ်တော့ထွက်မလဲ' }), baseSession, null);
+    expect(fantaxi.type).toBe('direct_reply');
+    expect(fantaxi.reply).toContain('DFS');
+  });
+
+  it('attaches OTP/PIN safety warning when hadSecret is true on needs_llm or escalate', () => {
+    const res = runPreGuard(mkMsg({ text: 'DFS ဘယ်လိုဆော့ရမလဲ OTP 482910' }), baseSession, null);
+    expect(res.type).toBe('needs_llm');
+    expect(res.hadSecret).toBe(true);
+    expect(res.sanitizedText).not.toContain('482910');
+    expect(res.reply).toContain('OTP');
+  });
+});
