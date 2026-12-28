@@ -10,6 +10,8 @@ export interface HealthStatus {
 }
 
 const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
+const DEFAULT_DEDUPE_TTL_MS = 600_000;
+const DEFAULT_DEDUPE_MAX_SIZE = 10_000;
 
 export interface CreateServerDeps {
   webhookSecret: string;
@@ -18,6 +20,17 @@ export interface CreateServerDeps {
   onError?: (err: unknown) => void;
   logger?: FastifyBaseLogger;
   drainTimeoutMs?: number;
+  dedupeTtlMs?: number;
+  dedupeMaxSize?: number;
+  now?: () => number;
+}
+
+function extractUpdateId(body: unknown): number | null {
+  if (typeof body !== 'object' || body === null) {
+    return null;
+  }
+  const id = (body as { update_id?: unknown }).update_id;
+  return typeof id === 'number' && Number.isFinite(id) ? id : null;
 }
 
 function isValidWebhookSecret(provided: string | string[] | undefined, expected: string): boolean {
@@ -42,6 +55,10 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
     : Fastify({ logger: false });
   const inFlight = new Set<Promise<void>>();
   const drainTimeoutMs = Math.max(0, deps.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS);
+  const dedupeTtlMs = Math.max(0, deps.dedupeTtlMs ?? DEFAULT_DEDUPE_TTL_MS);
+  const dedupeMaxSize = Math.max(100, deps.dedupeMaxSize ?? DEFAULT_DEDUPE_MAX_SIZE);
+  const now = deps.now ?? (() => Date.now());
+  const seenUpdates = new Map<number, number>();
 
   // Registered before preReady so Avvio's LIFO close queue stops HTTP ingress first,
   // then drains accepted webhook tasks before app.close() resolves.
@@ -74,6 +91,26 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
     }
 
     const update = request.body;
+    const updateId = extractUpdateId(update);
+    if (updateId !== null && dedupeTtlMs > 0) {
+      const current = now();
+      const expiresAt = seenUpdates.get(updateId);
+      if (expiresAt !== undefined && expiresAt > current) {
+        return reply.code(200).send({ ok: true, duplicate: true });
+      }
+      if (seenUpdates.size >= dedupeMaxSize) {
+        for (const [id, exp] of seenUpdates) {
+          if (exp <= current || seenUpdates.size >= dedupeMaxSize) {
+            seenUpdates.delete(id);
+          }
+          if (seenUpdates.size < dedupeMaxSize) {
+            break;
+          }
+        }
+      }
+      seenUpdates.set(updateId, current + dedupeTtlMs);
+    }
+
     const task = Promise.resolve()
       .then(() => deps.onWebhookUpdate(update))
       .catch((err: unknown) => {

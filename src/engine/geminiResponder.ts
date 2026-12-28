@@ -55,6 +55,8 @@ export interface GeminiResponderOptions {
   model: string;
   client?: GeminiGenerateContentClient;
   timeoutMs?: number;
+  maxTransientRetries?: number;
+  retryDelayMs?: number;
 }
 
 export interface GenerateReplyParams {
@@ -68,7 +70,11 @@ export interface GenerateReplyParams {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_TRANSIENT_RETRIES = 1;
+const DEFAULT_RETRY_DELAY_MS = 1_500;
 const MAX_HISTORY_MESSAGES = 8;
+const TRANSIENT_ERROR_RE =
+  /\b(?:429|500|502|503|504)\b|RESOURCE_EXHAUSTED|UNAVAILABLE|INTERNAL|fetch failed/i;
 
 function buildResponseJsonSchema(): Record<string, unknown> {
   const raw = z.toJSONSchema(GeminiOutputSchema) as Record<string, unknown>;
@@ -202,18 +208,45 @@ export class GeminiResponder {
   private readonly client: GeminiGenerateContentClient;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly maxTransientRetries: number;
+  private readonly retryDelayMs: number;
 
   constructor(options: GeminiResponderOptions) {
     this.client = options.client ?? new GoogleGenAI({ apiKey: options.apiKey });
     this.model = options.model;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxTransientRetries = Math.max(
+      0,
+      options.maxTransientRetries ?? DEFAULT_MAX_TRANSIENT_RETRIES,
+    );
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
   }
 
   /**
    * Calls Gemini with KB + live DFS context and returns a validated GeminiOutput.
-   * Throws on timeout, transport error, invalid JSON, or schema violation.
+   * Retries transient 503/429 transport errors cleanly before throwing.
    */
   async generateReply(params: GenerateReplyParams): Promise<GeminiOutput> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= this.maxTransientRetries; attempt += 1) {
+      try {
+        return await this.generateOnce(params);
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTransient = TRANSIENT_ERROR_RE.test(msg);
+        if (!isTransient || attempt >= this.maxTransientRetries) {
+          throw err;
+        }
+        if (this.retryDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, this.retryDelayMs));
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  private async generateOnce(params: GenerateReplyParams): Promise<GeminiOutput> {
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
 

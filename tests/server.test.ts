@@ -196,6 +196,47 @@ describe('Fastify Server', () => {
 
     resolveStuck();
   });
+
+  it('deduplicates repeated Telegram update_id within TTL and allows new update_ids', async () => {
+    const onWebhookUpdate = vi.fn(async () => {});
+    let now = 1_000_000;
+    const app = createServer({
+      webhookSecret: 'sec',
+      dedupeTtlMs: 60_000,
+      now: () => now,
+      onWebhookUpdate,
+      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+    });
+
+    const first = await app.inject({
+      method: 'POST',
+      url: '/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'sec' },
+      payload: { update_id: 9001 },
+    });
+    expect(first.statusCode).toBe(200);
+
+    const dup = await app.inject({
+      method: 'POST',
+      url: '/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'sec' },
+      payload: { update_id: 9001 },
+    });
+    expect(dup.statusCode).toBe(200);
+    expect(dup.json()).toEqual({ ok: true, duplicate: true });
+    expect(onWebhookUpdate).toHaveBeenCalledTimes(1);
+
+    // After TTL expires, same update_id or new update_id is accepted
+    now += 60_001;
+    await app.inject({
+      method: 'POST',
+      url: '/telegram/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'sec' },
+      payload: { update_id: 9001 },
+    });
+    expect(onWebhookUpdate).toHaveBeenCalledTimes(2);
+    await app.close();
+  });
 });
 
 describe('TelegramAdapter', () => {

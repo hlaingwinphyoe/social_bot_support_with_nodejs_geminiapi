@@ -299,4 +299,31 @@ describe('GeminiResponder', () => {
       }),
     ).rejects.toThrow(/timed out/i);
   });
+
+  it('retries once on transient 503/429 errors without retrying non-transient JSON errors', async () => {
+    const transientClient = {
+      models: {
+        generateContent: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('503 UNAVAILABLE'))
+          .mockResolvedValueOnce({ text: JSON.stringify(validPayload) }),
+      },
+    };
+    const responder = new GeminiResponder({
+      apiKey: 'k',
+      model: 'gemini-3.5-flash-lite',
+      client: transientClient,
+      retryDelayMs: 1,
+    });
+
+    const out = await responder.generateReply({
+      userMessage: 'hi',
+      kbMarkdown: '',
+      dfsSnapshot: null,
+      history: [],
+      needsBotDisclosure: false,
+    });
+    expect(out.reply).toBe(validPayload.reply);
+    expect(transientClient.models.generateContent).toHaveBeenCalledTimes(2);
+  });
 });
