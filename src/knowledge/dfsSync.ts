@@ -47,6 +47,7 @@ export interface DfsSyncOptions {
   staleAfterMs: number;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  onSuccess?: () => void;
   onError?: (err: unknown) => void;
 }
 
@@ -240,6 +241,7 @@ export class DfsSync {
 
       this.writeSnapshotAtomically(nextSnapshot);
       this.snapshot = nextSnapshot;
+      this.options.onSuccess?.();
       return nextSnapshot;
     } catch (err) {
       if (this.options.onError) {

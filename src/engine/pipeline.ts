@@ -47,6 +47,8 @@ export interface MessagePipelineOptions {
   gemini: GeminiResponder;
   forumBridge: ForumBridgePort;
   onError?: (err: unknown) => void;
+  onLlmSuccess?: () => void;
+  onEscalation?: () => void;
 }
 
 const START_COMMAND_RE = /^\/start(?:\s|$)/i;
@@ -110,6 +112,8 @@ export class MessagePipeline {
   private readonly gemini: GeminiResponder;
   private readonly forumBridge: ForumBridgePort;
   private readonly onError?: (err: unknown) => void;
+  private readonly onLlmSuccess?: () => void;
+  private readonly onEscalation?: () => void;
 
   constructor(options: MessagePipelineOptions) {
     this.repo = options.repo;
@@ -118,6 +122,8 @@ export class MessagePipeline {
     this.gemini = options.gemini;
     this.forumBridge = options.forumBridge;
     this.onError = options.onError;
+    this.onLlmSuccess = options.onLlmSuccess;
+    this.onEscalation = options.onEscalation;
   }
 
   /**
@@ -202,6 +208,7 @@ export class MessagePipeline {
         await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
       }
 
+      this.onEscalation?.();
       await this.forumBridge.escalate({
         msg,
         adapter,
@@ -232,11 +239,13 @@ export class MessagePipeline {
           occurred_at: session.handoff_time,
         },
       });
+      this.onLlmSuccess?.();
     } catch (err) {
       this.reportError(err);
       if (decision.hadSecret) {
         await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
       }
+      this.onEscalation?.();
       await this.forumBridge.escalate({
         msg,
         adapter,
@@ -279,6 +288,7 @@ export class MessagePipeline {
       const reason = paidContestEscalation
         ? 'paid_dfs_contest'
         : (normalizedReason ?? 'llm_escalate');
+      this.onEscalation?.();
       await this.forumBridge.escalate({
         msg,
         adapter,
@@ -303,6 +313,7 @@ export class MessagePipeline {
       if (decision.hadSecret) {
         await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
       }
+      this.onEscalation?.();
       await this.forumBridge.escalate({
         msg,
         adapter,

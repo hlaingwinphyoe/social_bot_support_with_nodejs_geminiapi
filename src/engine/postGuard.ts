@@ -18,14 +18,19 @@ const MAX_LINES = 4;
 const MAX_CHARS = 450;
 
 const TIME_PROMISE_ASCII_RE =
-  /\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?|hrs?)(?:\s*(?:အတွင်း|within\b))?/gi;
+  /(?<![\d:])\d+(?:\s*[-–~]\s*\d+)?\s*(?:မိနစ်|နာရီ|mins?|minutes?|hours?|hrs?)(?:\s*(?:အတွင်း|within\b))?/gi;
 const TIME_PROMISE_MY_RE =
-  /[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ)(?:\s*(?:အတွင်း|within\b))?/g;
+  /(?<![၀-၉:])[၀-၉]+(?:\s*[-–~]\s*[၀-၉]+)?\s*(?:မိနစ်|နာရီ)(?:\s*(?:အတွင်း|within\b))?/g;
+const CLOCK_SCHEDULE_AFTER_RE = /^\s*(?:မှာ\s*(?:စတင်|စ|ကန်|ပိတ်|ပြီး)|(?:စတင်|ကန်|ပိတ်))/;
 const MORNING_DEFERRAL_RE = /မနက်မှ/g;
 const CONFIRMATION_PHRASE_RE =
   /(?:(?:ဝင်ပြီ|လွှဲပြီ|ရောက်ပြီ)(?!\u1038)|ထည့်ပြီးပြီ|အတည်ပြုပြီး(?!ရင်))/g;
 const PLAY_STORE_RE = /(?:google\s*)?play\s*store|google\s*play/gi;
 const PLAY_STORE_WARNING_CONTEXT_RE = /မဒေါင်း|ဖျက်|မသုံး|အဟောင်း|မဟုတ်|မရှိ/;
+const BFF_URL_TYPO_RE = /https?:\/\/bff[a-z-]*ports?\.info\/app/gi;
+const BARE_BFF_APP_URL_RE = /(?<!https?:\/\/)\bbffsports\.info\/app\b/gi;
+const STRAY_HTTPS_RE = /https?:\/\/(?=\s)/gi;
+const BFF_COM_TYPO_RE = /\bbff(?:sport)?\.com\b/gi;
 const OTP_ASK_KEYWORD_FIRST_RE =
   /(?:(?<![A-Za-z])(?:otp|pin|password|passcode|pw)(?![A-Za-z])|ကုဒ်|လျှို့ဝှက်နံပါတ်)[^\n.!?။]{0,20}(?:(?<!မ)(?:ပို့ပေး|ပြောပြ)(?:ပါ)?|(?<!မ|ဖွင့်|စစ်|ထည့်|လုပ်|ပြင်|ဆက်သွယ်|ကြည့်)ပေးပါ|\b(?:send|share|tell|give)\b)/gi;
 const OTP_ASK_VERB_FIRST_RE =
@@ -35,7 +40,10 @@ const MYANMAR_PHONE_ASCII_RE = /(?<![0-9])(?:\+?95[-\s]*9|09)(?:[-\s]?\d){7,9}/g
 const MYANMAR_PHONE_MY_RE = /(?<![၀-၉])၀၉(?:[-\s]?[၀-၉]){7,9}/g;
 const BXB_SAFE_DEFLECTION_RE = /app\s*ထဲက\s*support/i;
 const BXB_PROMO_INSTRUCTION_RE =
-  /(?:\bbxb\b[^\n.!?။]*(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)|(?:promo|ပရိုမို|voucher|မောင်း|မြန်မာကြေး|active|ကြော်ငြာ)[^\n.!?။]*\bbxb\b)/i;
+  /(?:\bbxb\b[^\n.!?။]*(?:မြန်မာကြေး|select\s*voucher|ယခု\s*အသုံးပြုမည်|promotion\s*ကြည့်ရန်|promo\s*သုံးနည်း|လက်ကျန်|အနည်းဆုံး\s*(?:500|1,?000|၅၀၀|၁,?၀၀၀)|ကြော်ငြာ)|(?:မြန်မာကြေး|select\s*voucher|ယခု\s*အသုံးပြုမည်|promotion\s*ကြည့်ရန်|promo\s*သုံးနည်း)[^\n.!?။]*\bbxb\b)/i;
+const PERSONA_BRO_RE = /ဘရို/g;
+const PERSONA_SELF_PRONOUN_RE = /ကျွန်တော်|ကျွန်မ/g;
+const PERSONA_GENDERED_PARTICLE_RE = /(?:ခင်ဗျား|ခင်ဗျာ|(?:ရှင့်|ရှင်)(?=\s|[.!?,။၊]|$))/g;
 
 export const EMOJI_CLUSTER_RE =
   /(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|(?!\u2605)\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*)/gu;
@@ -85,13 +93,24 @@ function rewriteOtpAsks(text: string): { text: string; changed: boolean } {
   return { text: next, changed };
 }
 
+function isExemptClockOr24Hour(match: string, offset: number, source: string): boolean {
+  if (isExempt24HourAvailability(match, offset, source)) {
+    return true;
+  }
+  const after = source.slice(offset + match.length);
+  if (CLOCK_SCHEDULE_AFTER_RE.test(after) && !/အတွင်း|within\b/i.test(match)) {
+    return true;
+  }
+  return false;
+}
+
 function rewriteTimePromises(
   text: string,
   pattern: RegExp,
 ): { text: string; changed: boolean } {
   let changed = false;
   const next = text.replace(pattern, (match, offset: number, source: string) => {
-    if (isExempt24HourAvailability(match, offset, source)) {
+    if (isExemptClockOr24Hour(match, offset, source)) {
       return match;
     }
     changed = true;
@@ -224,8 +243,18 @@ export function runPostGuard(raw: PostGuardInput): PostGuardResult {
     apply((t) => rewriteTimePromises(t, TIME_PROMISE_MY_RE));
     apply((t) => applyReplacement(t, MORNING_DEFERRAL_RE, 'ချက်ချင်း'));
     apply((t) => rewritePlayStoreMentions(t));
+    apply((t) => applyReplacement(t, BFF_URL_TYPO_RE, APP_DOWNLOAD_URL));
+    apply((t) => applyReplacement(t, BARE_BFF_APP_URL_RE, APP_DOWNLOAD_URL));
+    apply((t) => applyReplacement(t, STRAY_HTTPS_RE, ''));
+    apply((t) => applyReplacement(t, BFF_COM_TYPO_RE, 'bffsports.com'));
     apply((t) => applyReplacement(t, MYANMAR_PHONE_ASCII_RE, '[App ထဲရှိ နံပါတ်]'));
     apply((t) => applyReplacement(t, MYANMAR_PHONE_MY_RE, '[App ထဲရှိ နံပါတ်]'));
+    apply((t) => applyReplacement(t, PERSONA_BRO_RE, 'သူငယ်ချင်း'));
+    apply((t) => applyReplacement(t, PERSONA_SELF_PRONOUN_RE, 'လုံးလုံး'));
+    apply((t) => {
+      const next = t.replace(PERSONA_GENDERED_PARTICLE_RE, '').replace(/ {2,}/g, ' ').trim();
+      return { text: next, changed: next !== t };
+    });
   }
 
   const stripAllEmojis = raw.should_escalate || raw.is_sensitive_money_or_complaint;

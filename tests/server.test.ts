@@ -3,6 +3,7 @@ import type { Update } from 'grammy/types';
 import { createServer } from '../src/transport/server.js';
 import { TelegramAdapter, type TelegramApi } from '../src/channels/telegramAdapter.js';
 import { createBot } from '../src/transport/bot.js';
+import { RATE_LIMIT_COOLDOWN_REPLY, RateLimiter } from '../src/queue/rateLimiter.js';
 import { UserQueue } from '../src/queue/userQueue.js';
 import type { ChannelAdapter } from '../src/channels/types.js';
 
@@ -525,5 +526,84 @@ describe('createBot', () => {
       adapter,
     );
     expect(pipeline.handleInbound).not.toHaveBeenCalled();
+  });
+
+  it('enforces per-user DM rate limit and handles /status & /resolve hint in #General', async () => {
+    const adapter = createMockAdapter();
+    const userQueue = new UserQueue(0);
+    const pipeline = { handleInbound: vi.fn(async () => {}) };
+    const forumBridge = { handleAdminTopicMessage: vi.fn(async () => {}) };
+    const rateLimiter = new RateLimiter({ maxRequests: 1, windowMs: 60_000 });
+    const opsMonitor = {
+      recordMessageProcessed: vi.fn(),
+      recordRateLimited: vi.fn(),
+    };
+
+    const bot = createBot({
+      token: '123:test-token',
+      adminGroupId: -100555,
+      adapter,
+      userQueue,
+      pipeline,
+      forumBridge,
+      rateLimiter,
+      opsMonitor,
+      getStatusText: () => '📊 LonLon Bot Status: OK',
+    });
+    bot.botInfo = BOT_INFO;
+
+    const apiCalls: Array<{ method: string; payload: unknown }> = [];
+    bot.api.config.use(async (_prev, method, payload) => {
+      apiCalls.push({ method, payload });
+      return { ok: true, result: true } as never;
+    });
+
+    const mkDm = (updateId: number, text: string): Update => ({
+      update_id: updateId,
+      message: {
+        message_id: updateId,
+        date: 1700000020 + updateId,
+        chat: { id: 777, type: 'private', first_name: 'K' },
+        from: { id: 777, is_bot: false, first_name: 'K' },
+        text,
+      },
+    });
+
+    await bot.handleUpdate(mkDm(20, 'hi 1'));
+    await bot.handleUpdate(mkDm(21, 'hi 2'));
+    await bot.handleUpdate(mkDm(22, 'hi 3'));
+    await userQueue.drain(2000);
+
+    expect(pipeline.handleInbound).toHaveBeenCalledTimes(1);
+    expect(opsMonitor.recordMessageProcessed).toHaveBeenCalledTimes(1);
+    expect(opsMonitor.recordRateLimited).toHaveBeenCalledTimes(2);
+    expect(adapter.sendText).toHaveBeenCalledTimes(1);
+    expect(adapter.sendText).toHaveBeenCalledWith('777', RATE_LIMIT_COOLDOWN_REPLY);
+
+    // #General /status and /resolve hint
+    await bot.handleUpdate({
+      update_id: 23,
+      message: {
+        message_id: 23,
+        date: 1700000030,
+        chat: { id: -100555, type: 'supergroup', title: 'Admins', is_forum: true },
+        from: { id: 222, is_bot: false, first_name: 'Alice' },
+        text: '/status',
+      },
+    });
+    await bot.handleUpdate({
+      update_id: 24,
+      message: {
+        message_id: 24,
+        date: 1700000031,
+        chat: { id: -100555, type: 'supergroup', title: 'Admins', is_forum: true },
+        from: { id: 222, is_bot: false, first_name: 'Alice' },
+        text: '/resolve',
+      },
+    });
+
+    expect(apiCalls).toHaveLength(2);
+    expect((apiCalls[0]!.payload as { text: string }).text).toContain('LonLon Bot Status: OK');
+    expect((apiCalls[1]!.payload as { text: string }).text).toContain('User Topic');
   });
 });

@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env
 data/*.db*
+data/backups/
 data/dfs-live.json*
 .DS_Store
 .superpowers/

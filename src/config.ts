@@ -10,6 +10,15 @@ const optionalStringWithDefault = (defaultValue: string) =>
 const optionalIntWithDefault = (defaultValue: number, { min = 1 }: { min?: number } = {}) =>
   z.preprocess(emptyToUndefined, z.coerce.number().int().min(min).default(defaultValue));
 
+const optionalBoolWithDefault = (defaultValue: boolean) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+      .transform((v) => (typeof v === 'boolean' ? v : v === 'true' || v === '1'))
+      .default(defaultValue),
+  );
+
 const envSchema = z.object({
   PORT: optionalIntWithDefault(3001),
   TELEGRAM_BOT_TOKEN: nonEmptyEnvString(),
@@ -24,11 +33,16 @@ const envSchema = z.object({
   GEMINI_API_KEY: nonEmptyEnvString(),
   GEMINI_MODEL: optionalStringWithDefault('gemini-3.5-flash-lite'),
   BFS_API_BASE_URL: z.string().trim().url(),
-  KB_FILE_PATH: optionalStringWithDefault('../bff-bot-knowledge-base-v1.0.md'),
+  KB_FILE_PATH: optionalStringWithDefault('./kb/bff-bot-knowledge-base-v1.0.md'),
   DFS_SYNC_INTERVAL_MS: optionalIntWithDefault(300000),
   DFS_STALE_AFTER_MS: optionalIntWithDefault(3600000),
   DEBOUNCE_MS: optionalIntWithDefault(1500, { min: 0 }),
   SQLITE_PATH: optionalStringWithDefault('./data/bot.db'),
+  RATE_LIMIT_MAX_PER_MIN: optionalIntWithDefault(10),
+  RATE_LIMIT_WINDOW_MS: optionalIntWithDefault(60000),
+  SQLITE_BACKUP_KEEP_DAYS: optionalIntWithDefault(7),
+  OPS_ALERT_COOLDOWN_MS: optionalIntWithDefault(1800000),
+  AUTO_SET_WEBHOOK: optionalBoolWithDefault(true),
 });
 
 export interface AppConfig {
@@ -45,6 +59,11 @@ export interface AppConfig {
   dfsStaleAfterMs: number;
   debounceMs: number;
   sqlitePath: string;
+  rateLimitMaxPerMin: number;
+  rateLimitWindowMs: number;
+  sqliteBackupKeepDays: number;
+  opsAlertCooldownMs: number;
+  autoSetWebhook: boolean;
 }
 
 /**
@@ -66,5 +85,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dfsStaleAfterMs: parsed.DFS_STALE_AFTER_MS,
     debounceMs: parsed.DEBOUNCE_MS,
     sqlitePath: parsed.SQLITE_PATH,
+    rateLimitMaxPerMin: parsed.RATE_LIMIT_MAX_PER_MIN,
+    rateLimitWindowMs: parsed.RATE_LIMIT_WINDOW_MS,
+    sqliteBackupKeepDays: parsed.SQLITE_BACKUP_KEEP_DAYS,
+    opsAlertCooldownMs: parsed.OPS_ALERT_COOLDOWN_MS,
+    autoSetWebhook: parsed.AUTO_SET_WEBHOOK,
   };
 }

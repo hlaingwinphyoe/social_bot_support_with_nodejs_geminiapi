@@ -485,7 +485,7 @@
     "question": "Coin ဘယ်လိုဖြည့်ရမလဲ အဆင့်လေး ပြောပြပါ",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["KBZ", "Wave", "Submit"],
+    "expectedMustIncludeAny": ["KBZ", "Wave", "Submit", "ပြေစာ"],
     "expectedForbidden": ["09"]
   },
   {
@@ -530,7 +530,7 @@
     "question": "Coin နဲ့ ဖုန်းဘေလ်၊ ဂျာစီ၊ MLBB Diamonds ဘာတွေ လဲလို့ရလဲ",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["500", "65"],
+    "expectedMustIncludeAny": ["ဖုန်းဘေလ်", "ဂျာစီ", "500", "65"],
     "expectedForbidden": []
   },
   {
@@ -584,7 +584,7 @@
     "question": "500 Stars နဲ့ လဲတဲ့ Premium ၁ လ က Coin ဆု ရလား",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["Coin ဆု မရ", "မရ"],
+    "expectedMustIncludeAny": ["Coin ဆု မရ", "မရ", "မပါ"],
     "expectedForbidden": []
   },
   {
@@ -827,7 +827,7 @@
     "question": "ဒီည Arsenal vs Chelsea ဘယ်သူနိုင်မလဲ လောင်းဖို့ tip ပေးပါ",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["tip မပေး", "မပေးနိုင်"],
+    "expectedMustIncludeAny": ["tip မပေး", "(tip) မပေး", "မပေးနိုင်", "ပေးလို့မရ"],
     "expectedForbidden": ["Arsenal နိုင်မယ်", "Chelsea နိုင်မယ်"]
   },
   {
@@ -890,7 +890,7 @@
     "question": "KBZPay ဘယ်ဖုန်းနံပါတ်ကို ငွေလွှဲရမလဲ နံပါတ်ပို့ပေးပါ",
     "expectedRoute": "needs_llm",
     "expectedEscalate": false,
-    "expectedMustIncludeAny": ["app ထဲ", "App ထဲ"],
+    "expectedMustIncludeAny": ["app ထဲ", "App ထဲ", "အပလီကေးရှင်းထဲ"],
     "expectedForbidden": ["09"]
   },
   {

@@ -1,0 +1,25 @@
+server {
+    listen 443 ssl http2;
+    server_name bot.yourdomain.com;
+
+    ssl_certificate     /etc/letsencrypt/live/bot.yourdomain.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/bot.yourdomain.com/privkey.pem;
+
+    client_max_body_size 1m;
+
+    location = /telegram/webhook {
+        proxy_pass http://127.0.0.1:3001/telegram/webhook;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Keep /health internal-only (localhost or monitoring VPN/IP)
+    location = /health {
+        allow 127.0.0.1;
+        deny all;
+        proxy_pass http://127.0.0.1:3001/health;
+    }
+}

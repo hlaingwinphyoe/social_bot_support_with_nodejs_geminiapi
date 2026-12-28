@@ -21,11 +21,16 @@ describe('loadConfig', () => {
     expect(cfg.geminiApiKey).toBe('gemini-key');
     expect(cfg.geminiModel).toBe('gemini-3.5-flash-lite');
     expect(cfg.bfsApiBaseUrl).toBe('http://127.0.0.1:8000/api');
-    expect(cfg.kbFilePath).toBe('../bff-bot-knowledge-base-v1.0.md');
+    expect(cfg.kbFilePath).toBe('./kb/bff-bot-knowledge-base-v1.0.md');
     expect(cfg.dfsSyncIntervalMs).toBe(300000);
     expect(cfg.dfsStaleAfterMs).toBe(3600000);
     expect(cfg.debounceMs).toBe(1500);
     expect(cfg.sqlitePath).toBe('./data/bot.db');
+    expect(cfg.rateLimitMaxPerMin).toBe(10);
+    expect(cfg.rateLimitWindowMs).toBe(60000);
+    expect(cfg.sqliteBackupKeepDays).toBe(7);
+    expect(cfg.opsAlertCooldownMs).toBe(1800000);
+    expect(cfg.autoSetWebhook).toBe(true);
   });
 
   it('coerces numeric env overrides and validates URLs', () => {

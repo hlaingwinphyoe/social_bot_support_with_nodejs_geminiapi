@@ -37,7 +37,7 @@ describe('KbLoader', () => {
   });
 
   it('parses the real bff-bot-knowledge-base-v1.0.md cleanly', () => {
-    const realKbPath = resolve(import.meta.dirname, '../../bff-bot-knowledge-base-v1.0.md');
+    const realKbPath = resolve(import.meta.dirname, '../kb/bff-bot-knowledge-base-v1.0.md');
     const loader = new KbLoader(realKbPath);
     const ctx = loader.load();
 

@@ -67,7 +67,7 @@ export interface GenerateReplyParams {
   outOfScopeSections?: string[];
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_HISTORY_MESSAGES = 8;
 
 function buildResponseJsonSchema(): Record<string, unknown> {
@@ -103,7 +103,7 @@ function buildSnapshotGuidance(dfs: DfsLiveSnapshot | null): string {
 
   if (!dfs.isStale && !dfs.isPaidContest) {
     lines.push(
-      '- Live DFS data is fresh for a Free contest. Prefer live contest/fixtures/prizeTiers/starPerPrediction values and pre-formatted Asia/Yangon timestamps directly without recalculating timezones.',
+      '- Live DFS data is fresh for a Free contest. Prefer live contest/fixtures/prizeTiers/starPerPrediction values, keep English team names verbatim (e.g. Arsenal, Liverpool), and copy pre-formatted HH:MM (Asia/Yangon) timestamps verbatim (e.g. 19:00 (Asia/Yangon), 21:30 (Asia/Yangon)) without converting to Myanmar digits.',
     );
 
     if (dfs.useKbPrizeFallback) {
@@ -131,7 +131,9 @@ function buildSystemInstruction(params: GenerateReplyParams): string {
     '',
     '## Persona & Format',
     '- Write in natural Burmese Unicode (understand common Burmese typos/slang and mixed English).',
-    '- Self-refer only as "လုံးလုံး"; address the user as "သူငယ်ချင်း".',
+    '- Self-refer only as "လုံးလုံး"; address the user as "သူငယ်ချင်း". Never use "ဘရို", "ကျွန်တော်", "ကျွန်မ", "ခင်ဗျာ", or "ရှင့်" (gender-neutral tone only).',
+    '- CRITICAL: Write ALL numbers, counts, prices, Coins, Stars, and dates in ASCII digits ONLY (e.g., 550, 100, 420, 5★, 10/30/50/100 Coins, 200★) — NEVER convert digits into Myanmar numerals (၀-၉). Always write Stars using ★ (e.g., 200★, 500★) and phone-bill Coin tiers literally as "10/30/50/100 Coins".',
+    '- Always include "https://" for Android download URL ("https://bffsports.info/app"), and keep "bffsports.com" exact for iOS/browser.',
     '- Keep replies concise: 1–3 short lines with one clear next step.',
     '- Use at most 1 emoji on normal replies, and 0 emojis when is_sensitive_money_or_complaint or should_escalate is true.',
     `- Bot disclosure: ${disclosureRule}`,
@@ -140,9 +142,13 @@ function buildSystemInstruction(params: GenerateReplyParams): string {
     '- Never ask for, store, repeat, or relay OTPs, PINs, or passwords.',
     '- Never confirm deposits, withdrawals, or prizes ("ဝင်ပြီ", "လွှဲပြီ", "ရောက်ပြီ").',
     '- Never promise completion times in minutes/hours or say "မနက်မှ"; admins operate 24/7.',
-    '- Never provide bank/wallet phone numbers in chat; tell users to check inside the app.',
+    '- Never provide bank/wallet phone numbers in chat; if a user asks which phone number to transfer money to, do NOT escalate (should_escalate = false) — tell them directly to check inside the app.',
     '- Never recommend Google Play Store; Android download is https://bffsports.info/app and iOS is bffsports.com.',
-    '- Never advertise BXB promos or give betting tips.',
+    '- Never advertise BXB promos or give betting tips (you may briefly mention "BXB မောင်း promo (200★)" only as a row when summarizing Stars exchange items, without usage instructions).',
+    '- Understand Burmese shorthand: "ဘေ" = ဖုန်းဘေလ် (Phone Bill: 10/30/50/100 Coins or 200★), "pm" = Premium (12 months = 550 Coins), "ကွိုင်" = Coins, "အကောက်" = account. For "What is BFF?", state it is for predicting football match ရလဒ်, ဂိုး, and POTM (free to play, no live match streaming).',
+    '- DFS Stars arithmetic: +0.5★ per match means completing all 10 matches yields 5★ total (NOT 10★). When explaining Coin top-up steps, include KBZ / Wave / AYA Pay and Submit.',
+    '- If a user asks why previous play data is missing after login, tell them to verify they signed in with the same method (ဖုန်း or email) used originally — do NOT escalate (should_escalate = false).',
+    '- If a user asks WHERE to check withdrawal status ("ဘယ်မှာ ဝင်ကြည့်ရမလဲ"), tell them ပရိုဖိုင် -> ငွေလွှဲအချက်အလက် and do NOT escalate (should_escalate = false).',
     '',
     '## Scope & Escalation',
     `- Out-of-scope v1 KB sections (${outOfScopeList}: Weekly EPL/UCL & H2H, FantaXI, BXB) and any [?] items: set intent = "out_of_scope" and should_escalate = false unless the user explicitly asks for a human/admin. Deflect politely (BXB -> ask in-app support; H2H -> check the Event card in the app).`,

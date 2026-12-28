@@ -329,6 +329,18 @@ export class SessionRepo {
   }
 
   /**
+   * Counts currently open handoff tickets across all channels.
+   */
+  countOpenTickets(): number {
+    const row = this.db
+      .prepare<[], { count: number }>(
+        `SELECT COUNT(*) AS count FROM handoff_tickets WHERE status = 'open'`,
+      )
+      .get();
+    return row?.count ?? 0;
+  }
+
+  /**
    * Finds the open handoff ticket associated with a forum topic ID, if any.
    */
   getOpenTicketByTopic(forumTopicId: number): HandoffTicketRecord | null {

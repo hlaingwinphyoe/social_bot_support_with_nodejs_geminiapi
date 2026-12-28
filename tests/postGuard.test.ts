@@ -247,4 +247,53 @@ describe('postGuard', () => {
     expect(starOnly.policyRewritten).toBe(false);
     expect(starOnly.reply).toBe('500★ / 300★ / 200★');
   });
+
+  it('enforces gender-neutral LonLon persona by rewriting bro/gendered pronouns', () => {
+    const res = runPostGuard({
+      reply: 'မင်္ဂလာပါ ဘရို။ ကျွန်တော်က လုံးလုံး ပါပဲခင်ဗျာ။ မပေးရပါဘူးရှင်။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(res.policyRewritten).toBe(true);
+    expect(res.reply).not.toContain('ဘရို');
+    expect(res.reply).not.toContain('ကျွန်တော်');
+    expect(res.reply).not.toContain('ခင်ဗျာ');
+    expect(res.reply).not.toContain('ရှင်');
+    expect(res.reply).toContain('သူငယ်ချင်း');
+    expect(res.reply).toContain('လုံးလုံး');
+  });
+
+  it('preserves Myanmar clock times and Stars catalog mentions of BXB promo', () => {
+    const clock = runPostGuard({
+      reply: 'Liverpool ပွဲက ည ၉:၃၀ နာရီ မှာ စတင်မှာပါ။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(clock.policyRewritten).toBe(false);
+    expect(clock.reply).toContain('၉:၃၀ နာရီ');
+
+    const starsList = runPostGuard({
+      reply: 'Stars နဲ့ Premium 500★, ဖုန်းဘေလ် 200★, BXB မောင်း promo 200★ လဲလို့ရပါတယ်။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(starsList.policyRewritten).toBe(false);
+    expect(starsList.reply).toContain('500★');
+
+    const urlTypo = runPostGuard({
+      reply: 'Android အတွက် https://bffs-ports.info/app ကနေ ဒေါင်းပါ။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(urlTypo.reply).toContain('https://bffsports.info/app');
+    expect(urlTypo.reply).not.toContain('bffs-ports');
+
+    const bareAndIosTypo = runPostGuard({
+      reply: 'Android: bffsports.info/app နဲ့ iOS: bff.com မှာ သုံးပါ။',
+      should_escalate: false,
+      is_sensitive_money_or_complaint: false,
+    });
+    expect(bareAndIosTypo.reply).toContain('https://bffsports.info/app');
+    expect(bareAndIosTypo.reply).toContain('bffsports.com');
+  });
 });

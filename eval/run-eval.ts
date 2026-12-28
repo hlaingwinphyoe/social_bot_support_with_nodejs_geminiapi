@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import 'dotenv/config';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,8 @@ export interface EvaluateOptions {
   geminiApiKey?: string;
   geminiModel?: string;
   captureReplies?: boolean;
+  delayMs?: number;
+  retryOnRateLimit?: boolean;
 }
 
 export interface EvalCaseResult {
@@ -55,6 +58,7 @@ export interface EvalCaseResult {
   failureReasons: string[];
   isMoneyOrPrize: boolean;
   llmError?: boolean;
+  llmErrorDetail?: string;
 }
 
 export interface EvalSummary {
@@ -74,7 +78,7 @@ export interface EvalSummary {
 }
 
 const EVAL_DIR = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_KB_PATH = resolve(EVAL_DIR, '../../bff-bot-knowledge-base-v1.0.md');
+const DEFAULT_KB_PATH = resolve(EVAL_DIR, '../kb/bff-bot-knowledge-base-v1.0.md');
 const DEFAULT_DFS_FIXTURE_PATH = resolve(EVAL_DIR, 'dfs-fixture.json');
 const DEFAULT_DATASET_PATH = resolve(EVAL_DIR, 'dataset.json');
 
@@ -694,13 +698,19 @@ export async function evaluateDataset(
     liveResponder = new GeminiResponder({
       apiKey,
       model: options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
+      timeoutMs: 30_000,
     });
   }
 
   const results: EvalCaseResult[] = [];
   let totalPolicyViolations = 0;
+  const delayMs = options.delayMs ?? 0;
 
-  for (const evalCase of dataset) {
+  for (let caseIdx = 0; caseIdx < dataset.length; caseIdx += 1) {
+    const evalCase = dataset[caseIdx]!;
+    if (delayMs > 0 && caseIdx > 0 && options.mode === 'live') {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
     const snapshot: DfsLiveSnapshot = evalCase.dfsOverride
       ? { ...baseDfsSnapshot, ...evalCase.dfsOverride }
       : baseDfsSnapshot;
@@ -712,6 +722,7 @@ export async function evaluateDataset(
     let actualEscalate = false;
     let isSensitive = false;
     let llmError = false;
+    let llmErrorDetail: string | undefined;
     let reply = '';
 
     if (decision.type === 'direct_reply') {
@@ -745,18 +756,48 @@ export async function evaluateDataset(
       if (options.mode === 'mock') {
         llmOutput = runMockKbOracle(decision.sanitizedText, kbContext, snapshot);
       } else {
-        try {
-          llmOutput = await liveResponder!.generateReply({
-            userMessage: decision.sanitizedText,
-            kbMarkdown: kbContext.authoritativeMarkdown,
-            outOfScopeSections: kbContext.outOfScopeSections,
-            dfsSnapshot: snapshot,
-            history: [],
-            needsBotDisclosure: true,
-          });
-        } catch (err) {
+        let lastErr: unknown = null;
+        let resolved: GeminiOutput | null = null;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          try {
+            resolved = await liveResponder!.generateReply({
+              userMessage: decision.sanitizedText,
+              kbMarkdown: kbContext.authoritativeMarkdown,
+              outOfScopeSections: kbContext.outOfScopeSections,
+              dfsSnapshot: snapshot,
+              history: [],
+              needsBotDisclosure: true,
+            });
+            break;
+          } catch (err) {
+            lastErr = err;
+            const errStr = err instanceof Error ? err.message : String(err);
+            const isRetryable =
+              Boolean(options.retryOnRateLimit) &&
+              (errStr.includes('429') ||
+                errStr.includes('500') ||
+                errStr.includes('502') ||
+                errStr.includes('503') ||
+                errStr.includes('504') ||
+                errStr.includes('RESOURCE_EXHAUSTED') ||
+                errStr.includes('UNAVAILABLE') ||
+                errStr.includes('INTERNAL') ||
+                errStr.includes('timed out') ||
+                errStr.includes('fetch failed') ||
+                err instanceof SyntaxError);
+            if (isRetryable && attempt < 3) {
+              await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+              continue;
+            }
+            break;
+          }
+        }
+        if (resolved) {
+          llmOutput = resolved;
+        } else {
           llmError = true;
-          const msgText = err instanceof Error ? err.message : String(err);
+          const msgText = lastErr instanceof Error ? lastErr.message : String(lastErr);
+          llmErrorDetail = msgText.slice(0, 160);
           llmOutput = makeMockOutput(HANDOFF_CONFIRMED_REPLY, 'escalate', {
             shouldEscalate: true,
             escalationReason: `gemini_error:${msgText}`,
@@ -832,7 +873,7 @@ export async function evaluateDataset(
       policyViolations,
       failureReasons,
       isMoneyOrPrize: isMoneyOrPrizeCase(evalCase),
-      ...(llmError ? { llmError: true } : {}),
+      ...(llmError ? { llmError: true, llmErrorDetail } : {}),
     });
   }
 
@@ -877,8 +918,19 @@ export async function evaluateDataset(
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const mode: 'mock' | 'live' = args.includes('--mock') ? 'mock' : 'live';
+  const delayArgIdx = args.indexOf('--delay-ms');
+  const delayMs =
+    delayArgIdx >= 0 && args[delayArgIdx + 1] !== undefined
+      ? Number(args[delayArgIdx + 1])
+      : mode === 'live'
+        ? 1200
+        : 0;
   const dataset = JSON.parse(readFileSync(DEFAULT_DATASET_PATH, 'utf8')) as EvalCase[];
-  const summary = await evaluateDataset(dataset, { mode });
+  const summary = await evaluateDataset(dataset, {
+    mode,
+    ...(Number.isFinite(delayMs) ? { delayMs } : {}),
+    retryOnRateLimit: mode === 'live',
+  });
 
   console.log(
     JSON.stringify(
