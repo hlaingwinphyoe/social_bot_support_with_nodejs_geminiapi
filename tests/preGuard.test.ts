@@ -5,6 +5,7 @@ import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
 import type { SessionRecord } from '../src/state/sessionRepo.js';
 
 const baseSession: SessionRecord = {
+  project_id: 'bff',
   channel: 'telegram',
   external_user_id: '1',
   username: null,
@@ -18,6 +19,7 @@ const baseSession: SessionRecord = {
   handoff_time: null,
   handoff_prompt_count: 0,
   disclosed_bot: 0,
+  metadata: {},
   created_at: '',
   updated_at: '',
 };

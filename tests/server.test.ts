@@ -58,7 +58,7 @@ describe('Fastify Server', () => {
     const app = createServer({
       webhookSecret: 'my-secret',
       onWebhookUpdate: handleUpdate,
-      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 1000 }),
+      getHealth: () => ({ ok: true, database: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 1000 }),
     });
 
     const bad = await app.inject({ method: 'POST', url: '/telegram/webhook', payload: { update_id: 1 } });
@@ -99,7 +99,7 @@ describe('Fastify Server', () => {
     const app = createServer({
       webhookSecret: 'sec',
       onWebhookUpdate: () => deferred,
-      getHealth: () => ({ ok: false, sqlite: false, kbLoaded: true, dfsStale: true, dfsAgeMs: null }),
+      getHealth: () => ({ ok: false, database: false, kbLoaded: true, dfsStale: true, dfsAgeMs: null }),
       onError,
     });
 
@@ -121,7 +121,7 @@ describe('Fastify Server', () => {
     expect(health.statusCode).toBe(503);
     expect(health.json()).toEqual({
       ok: false,
-      sqlite: false,
+      database: false,
       kbLoaded: true,
       dfsStale: true,
       dfsAgeMs: null,
@@ -142,7 +142,7 @@ describe('Fastify Server', () => {
             resolve();
           };
         }),
-      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+      getHealth: () => ({ ok: true, database: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
     });
 
     const res = await app.inject({
@@ -177,7 +177,7 @@ describe('Fastify Server', () => {
         new Promise<void>((resolve) => {
           resolveStuck = resolve;
         }),
-      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+      getHealth: () => ({ ok: true, database: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
     });
 
     const res = await app.inject({
@@ -205,7 +205,7 @@ describe('Fastify Server', () => {
       dedupeTtlMs: 60_000,
       now: () => now,
       onWebhookUpdate,
-      getHealth: () => ({ ok: true, sqlite: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
+      getHealth: () => ({ ok: true, database: true, kbLoaded: true, dfsStale: false, dfsAgeMs: 0 }),
     });
 
     const first = await app.inject({

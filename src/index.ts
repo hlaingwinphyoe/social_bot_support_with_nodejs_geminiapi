@@ -11,7 +11,6 @@ import { KbLoader } from './knowledge/kbLoader.js';
 import { OpsMonitor } from './ops/opsMonitor.js';
 import { RateLimiter } from './queue/rateLimiter.js';
 import { UserQueue } from './queue/userQueue.js';
-import { backupDatabase } from './state/backup.js';
 import { initDatabase } from './state/db.js';
 import { SessionRepo } from './state/sessionRepo.js';
 import { createBot } from './transport/bot.js';
@@ -24,15 +23,16 @@ async function main(): Promise<void> {
   const logger = pino();
   const config = loadConfig();
 
-  const db = initDatabase(config.sqlitePath);
-  const repo = new SessionRepo(db);
+  const pool = await initDatabase({
+    connectionString: config.databaseUrl,
+    ssl: config.databaseSsl,
+  });
+  const repo = new SessionRepo(pool);
 
   const kbLoader = new KbLoader(config.kbFilePath);
   kbLoader.load();
 
-  const dataDir = config.sqlitePath === ':memory:' ? './data' : path.dirname(config.sqlitePath);
-  const snapshotPath = path.join(dataDir, 'dfs-live.json');
-  const backupDir = path.join(dataDir, 'backups');
+  const snapshotPath = path.join(config.dataDir, 'dfs-live.json');
 
   let sendAdminAlert: ((message: string) => Promise<void>) | null = null;
   const opsMonitor = new OpsMonitor({
@@ -89,21 +89,21 @@ async function main(): Promise<void> {
       windowMs: config.rateLimitWindowMs,
     });
 
-    const getHealth = () => {
-      let sqlite = false;
+    const getHealth = async () => {
+      let database = false;
       try {
-        db.prepare('SELECT 1').get();
-        sqlite = true;
+        await pool.query('SELECT 1');
+        database = true;
       } catch {
-        sqlite = false;
+        database = false;
       }
       const kbLoaded = kbLoader.isLoaded();
       const snapshot = dfsSync.getSnapshot();
       const dfsAgeMs = dfsSync.getSnapshotAgeMs();
       const dfsStale = snapshot ? snapshot.isStale : true;
       return {
-        ok: sqlite && kbLoaded,
-        sqlite,
+        ok: database && kbLoaded,
+        database,
         kbLoaded,
         dfsStale,
         dfsAgeMs,
@@ -118,12 +118,12 @@ async function main(): Promise<void> {
       forumBridge,
       rateLimiter,
       opsMonitor,
-      getStatusText: () => {
-        const health = getHealth();
+      getStatusText: async () => {
+        const health = await getHealth();
         return opsMonitor.formatStatusReport({
-          sqliteOk: health.sqlite,
+          dbOk: health.database,
           kbLoaded: health.kbLoaded,
-          openTickets: repo.countOpenTickets(),
+          openTickets: await repo.countOpenTickets(),
           dfsSnapshot: dfsSync.getSnapshot(),
           dfsAgeMs: health.dfsAgeMs,
         });
@@ -161,16 +161,9 @@ async function main(): Promise<void> {
 
     const runMaintenance = async () => {
       try {
-        repo.pruneOldMessages(30, 50);
+        await repo.pruneOldMessages(30, 50);
       } catch (err) {
         logger.error({ err }, 'Daily message prune failed');
-      }
-      if (config.sqlitePath !== ':memory:') {
-        try {
-          await backupDatabase(db, backupDir, config.sqliteBackupKeepDays);
-        } catch (err) {
-          logger.error({ err }, 'Daily SQLite backup failed');
-        }
       }
     };
 
@@ -194,10 +187,10 @@ async function main(): Promise<void> {
         logger.error({ err }, 'Graceful shutdown failed');
       } finally {
         try {
-          db.close();
+          await pool.end();
         } catch (err) {
           exitCode = 1;
-          logger.error({ err }, 'Failed to close SQLite database');
+          logger.error({ err }, 'Failed to close Postgres pool');
         }
         process.exit(exitCode);
       }
@@ -212,7 +205,7 @@ async function main(): Promise<void> {
     if (maintenanceTimer !== null) clearInterval(maintenanceTimer);
     dfsSync.stop();
     try {
-      db.close();
+      await pool.end();
     } catch {
       // Ignore secondary close error during failed startup.
     }

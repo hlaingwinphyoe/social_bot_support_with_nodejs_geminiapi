@@ -11,6 +11,7 @@ describe('loadConfig', () => {
       ADMIN_GROUP_ID: '-1001234567890',
       GEMINI_API_KEY: 'gemini-key',
       BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+      DATABASE_URL: 'postgresql://postgres:secret@127.0.0.1:5432/lonlone',
     });
 
     expect(cfg.port).toBe(3001);
@@ -25,10 +26,11 @@ describe('loadConfig', () => {
     expect(cfg.dfsSyncIntervalMs).toBe(300000);
     expect(cfg.dfsStaleAfterMs).toBe(3600000);
     expect(cfg.debounceMs).toBe(1500);
-    expect(cfg.sqlitePath).toBe('./data/bot.db');
+    expect(cfg.databaseUrl).toBe('postgresql://postgres:secret@127.0.0.1:5432/lonlone');
+    expect(cfg.databaseSsl).toBe(false);
+    expect(cfg.dataDir).toBe('./data');
     expect(cfg.rateLimitMaxPerMin).toBe(10);
     expect(cfg.rateLimitWindowMs).toBe(60000);
-    expect(cfg.sqliteBackupKeepDays).toBe(7);
     expect(cfg.opsAlertCooldownMs).toBe(1800000);
     expect(cfg.autoSetWebhook).toBe(true);
   });
@@ -47,7 +49,9 @@ describe('loadConfig', () => {
       DFS_SYNC_INTERVAL_MS: '60000',
       DFS_STALE_AFTER_MS: '120000',
       DEBOUNCE_MS: '500',
-      SQLITE_PATH: './data/custom.db',
+      DATABASE_URL: 'postgres://user:pass@db.example.com:25060/defaultdb',
+      DATABASE_SSL: 'true',
+      DATA_DIR: './custom-data',
     });
 
     expect(cfg.port).toBe(4000);
@@ -56,7 +60,9 @@ describe('loadConfig', () => {
     expect(cfg.dfsSyncIntervalMs).toBe(60000);
     expect(cfg.dfsStaleAfterMs).toBe(120000);
     expect(cfg.debounceMs).toBe(500);
-    expect(cfg.sqlitePath).toBe('./data/custom.db');
+    expect(cfg.databaseUrl).toBe('postgres://user:pass@db.example.com:25060/defaultdb');
+    expect(cfg.databaseSsl).toBe(true);
+    expect(cfg.dataDir).toBe('./custom-data');
   });
 
   it('throws when required env vars are missing or invalid', () => {
@@ -69,6 +75,7 @@ describe('loadConfig', () => {
         ADMIN_GROUP_ID: '-1001234567890',
         GEMINI_API_KEY: 'gemini-key',
         BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+        DATABASE_URL: 'postgresql://postgres:secret@127.0.0.1:5432/lonlone',
       }),
     ).toThrow();
     expect(() =>
@@ -79,6 +86,18 @@ describe('loadConfig', () => {
         ADMIN_GROUP_ID: 'not-a-number',
         GEMINI_API_KEY: 'gemini-key',
         BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+        DATABASE_URL: 'postgresql://postgres:secret@127.0.0.1:5432/lonlone',
+      }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        TELEGRAM_BOT_TOKEN: '123:abc',
+        TELEGRAM_WEBHOOK_SECRET: 'secret-token',
+        TELEGRAM_WEBHOOK_URL: 'https://bot.example.com/telegram/webhook',
+        ADMIN_GROUP_ID: '-1001234567890',
+        GEMINI_API_KEY: 'gemini-key',
+        BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+        DATABASE_URL: 'mysql://localhost:3306/lonlone',
       }),
     ).toThrow();
   });

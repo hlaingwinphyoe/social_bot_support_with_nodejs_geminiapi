@@ -17,7 +17,7 @@ export interface CreateBotDeps {
   forumBridge: Pick<ForumBridge, 'handleAdminTopicMessage'>;
   rateLimiter?: RateLimiter;
   opsMonitor?: Pick<OpsMonitor, 'recordMessageProcessed' | 'recordRateLimited'>;
-  getStatusText?: () => string;
+  getStatusText?: () => Promise<string> | string;
   onError?: (err: unknown) => void;
 }
 
@@ -123,7 +123,7 @@ export function createBot(deps: CreateBotDeps): Bot {
     if (threadId === undefined || threadId <= 0) {
       const cmdText = (ctx.message.text ?? '').trim();
       if (/^\/status(?:@\w+)?(?:\s|$)/i.test(cmdText) && deps.getStatusText) {
-        await ctx.reply(deps.getStatusText());
+        await ctx.reply(await deps.getStatusText());
       } else if (/^\/resolve(?:@\w+)?(?:\s|$)/i.test(cmdText)) {
         await ctx.reply('Ticket ပိတ်ချင်ရင် သက်ဆိုင်ရာ User Topic ထဲ ဝင်ပြီး /resolve ရိုက်ပေးပါ။');
       }

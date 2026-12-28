@@ -57,12 +57,14 @@ const baseSnapshot: DfsLiveSnapshot = {
 const makeHistory = (count: number): MessageRecord[] =>
   Array.from({ length: count }, (_, idx) => ({
     id: idx + 1,
+    project_id: 'bff',
     channel: 'telegram' as const,
     external_user_id: '500',
     role: idx % 2 === 0 ? ('user' as const) : ('bot' as const),
     content_type: 'text' as const,
     text_sanitized: `msg-${idx + 1}`,
     intent: null,
+    metadata: {},
     created_at: '2026-12-27T10:00:00.000Z',
   }));
 

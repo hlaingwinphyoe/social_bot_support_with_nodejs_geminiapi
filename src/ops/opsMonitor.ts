@@ -9,7 +9,7 @@ export interface OpsMonitorOptions {
 }
 
 export interface OpsStatusInput {
-  sqliteOk: boolean;
+  dbOk: boolean;
   kbLoaded: boolean;
   openTickets: number;
   dfsSnapshot: DfsLiveSnapshot | null;
@@ -109,7 +109,7 @@ export class OpsMonitor {
 
     return [
       '📊 LonLon Bot Status',
-      `Uptime: ${uptimeMin}m | SQLite: ${input.sqliteOk ? 'OK' : 'ERR'} | KB: ${input.kbLoaded ? 'OK' : 'ERR'}`,
+      `Uptime: ${uptimeMin}m | Postgres: ${input.dbOk ? 'OK' : 'ERR'} | KB: ${input.kbLoaded ? 'OK' : 'ERR'}`,
       `DFS Sync: ${dfsState} | Contest: ${contestTitle}`,
       `Open Tickets: ${input.openTickets} | Total Escalations: ${this.totalEscalations}`,
       `Processed: ${this.totalMessagesProcessed} | Rate-limited: ${this.totalRateLimited}`,

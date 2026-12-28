@@ -3,6 +3,7 @@ dist/
 .env
 data/*.db*
 data/backups/
+data/pg-backups/
 data/dfs-live.json*
 .DS_Store
 .superpowers/

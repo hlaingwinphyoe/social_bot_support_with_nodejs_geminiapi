@@ -3,7 +3,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 
 export interface HealthStatus {
   ok: boolean;
-  sqlite: boolean;
+  database: boolean;
   kbLoaded: boolean;
   dfsStale: boolean;
   dfsAgeMs: number | null;
@@ -16,7 +16,7 @@ const DEFAULT_DEDUPE_MAX_SIZE = 10_000;
 export interface CreateServerDeps {
   webhookSecret: string;
   onWebhookUpdate: (update: unknown) => Promise<void>;
-  getHealth: () => HealthStatus;
+  getHealth: () => Promise<HealthStatus> | HealthStatus;
   onError?: (err: unknown) => void;
   logger?: FastifyBaseLogger;
   drainTimeoutMs?: number;
@@ -129,7 +129,7 @@ export function createServer(deps: CreateServerDeps): FastifyInstance {
   });
 
   app.get('/health', async (_request, reply) => {
-    const status = deps.getHealth();
+    const status = await deps.getHealth();
     return reply.code(status.ok ? 200 : 503).send(status);
   });
 

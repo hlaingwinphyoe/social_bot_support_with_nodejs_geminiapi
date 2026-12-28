@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { initDatabase } from '../src/state/db.js';
-import { SessionRepo } from '../src/state/sessionRepo.js';
 import { ForumBridge } from '../src/handoff/forumBridge.js';
 import type { ChannelAdapter, ChannelType, InboundMessage } from '../src/channels/types.js';
+import { createTestDb } from './helpers/testDb.js';
 
 const mkAdapter = (channel: ChannelType = 'telegram'): ChannelAdapter => ({
   channel,
@@ -28,12 +27,11 @@ const mkMsg = (overrides: Partial<InboundMessage> = {}): InboundMessage => ({
 
 describe('ForumBridge', () => {
   it('collects missing 4 fields on account escalation, reuses active topic for screenshot, and enters HUMAN_HANDOFF after 2 prompts', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '11', 'mg', 'Mg');
+    const session = await repo.getOrCreateSession('telegram', '11', 'mg', 'Mg');
     const firstMsg = mkMsg();
 
     await bridge.escalate({
@@ -53,7 +51,7 @@ describe('ForumBridge', () => {
     });
 
     expect(adapter.createForumTopic).toHaveBeenCalledWith('[TG] Mg | #11');
-    const afterEscalate = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    const afterEscalate = await repo.getOrCreateSession('telegram', '11', null, 'Mg');
     expect(afterEscalate.mode).toBe('COLLECTING_HANDOFF');
     expect(afterEscalate.active_topic_id).toBe(888);
     expect(afterEscalate.escalation_reason).toBe('deposit_missing');
@@ -77,7 +75,7 @@ describe('ForumBridge', () => {
       mediaFileId: 'p1',
       contentType: 'photo',
     });
-    const afterPhoto = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    const afterPhoto = await repo.getOrCreateSession('telegram', '11', null, 'Mg');
     expect(afterPhoto.mode).toBe('COLLECTING_HANDOFF');
     expect(afterPhoto.active_topic_id).toBe(888);
     expect(afterPhoto.escalation_reason).toBe('deposit_missing');
@@ -96,7 +94,7 @@ describe('ForumBridge', () => {
       false,
     );
 
-    const afterSecond = repo.getOrCreateSession('telegram', '11', null, 'Mg');
+    const afterSecond = await repo.getOrCreateSession('telegram', '11', null, 'Mg');
     expect(afterSecond.mode).toBe('HUMAN_HANDOFF');
     expect(afterSecond.active_topic_id).toBe(888);
     expect(afterSecond.escalation_reason).toBe('deposit_missing');
@@ -108,16 +106,15 @@ describe('ForumBridge', () => {
       .map((call) => String(call[1]))
       .join('\n');
     expect(topicCalls).not.toContain('9999');
-    db.close();
+    await pool.end();
   });
 
   it('transitions to HUMAN_HANDOFF early when all 4 handoff fields are populated', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '15', 'aye', 'Aye');
+    const session = await repo.getOrCreateSession('telegram', '15', 'aye', 'Aye');
     await bridge.escalate({
       session,
       msg: mkMsg({ externalUserId: '15', username: 'aye', firstName: 'Aye' }),
@@ -134,7 +131,7 @@ describe('ForumBridge', () => {
       },
     });
 
-    const collecting = repo.getOrCreateSession('telegram', '15', null, 'Aye');
+    const collecting = await repo.getOrCreateSession('telegram', '15', null, 'Aye');
     expect(collecting.mode).toBe('COLLECTING_HANDOFF');
 
     await bridge.handleCollectingReply(
@@ -151,23 +148,22 @@ describe('ForumBridge', () => {
       false,
     );
 
-    const updated = repo.getOrCreateSession('telegram', '15', null, 'Aye');
+    const updated = await repo.getOrCreateSession('telegram', '15', null, 'Aye');
     expect(updated.mode).toBe('HUMAN_HANDOFF');
     expect(updated.active_topic_id).toBe(888);
     expect(updated.escalation_reason).toBe('deposit_missing');
     expect(updated.handoff_contact).toBe('09987654321');
     expect(updated.handoff_time).toContain('8:30');
     expect(updated.handoff_prompt_count).toBe(1);
-    db.close();
+    await pool.end();
   });
 
   it('skips 4-field intake on safety_or_human and resolves ticket on /resolve', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '22', null, 'Ko');
+    const session = await repo.getOrCreateSession('telegram', '22', null, 'Ko');
     const msg = mkMsg({
       externalUserId: '22',
       username: undefined,
@@ -185,34 +181,33 @@ describe('ForumBridge', () => {
       sanitizedText: msg.text ?? '',
       hadSecret: false,
     });
-    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').mode).toBe('HUMAN_HANDOFF');
-    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').active_topic_id).toBe(888);
+    expect((await repo.getOrCreateSession('telegram', '22', null, 'Ko')).mode).toBe('HUMAN_HANDOFF');
+    expect((await repo.getOrCreateSession('telegram', '22', null, 'Ko')).active_topic_id).toBe(888);
 
     await bridge.handleAdminTopicMessage(888, 'admin1', '100', '/note internal check', adapter);
     expect(adapter.copyAdminMessageToUser).not.toHaveBeenCalled();
 
     await bridge.handleAdminTopicMessage(888, 'admin1', '101', 'စစ်ပေးနေပါတယ်', adapter);
     expect(adapter.copyAdminMessageToUser).toHaveBeenCalledWith('22', -100123, '101');
-    const recorded = repo.getRecentMessages('telegram', '22', 10);
+    const recorded = await repo.getRecentMessages('telegram', '22', 10);
     expect(recorded.some((m) => m.role === 'admin' && m.text_sanitized === 'စစ်ပေးနေပါတယ်')).toBe(
       true,
     );
 
     await bridge.handleAdminTopicMessage(888, 'admin1', '102', '/resolve', adapter);
     expect(adapter.closeForumTopic).toHaveBeenCalledWith(888);
-    expect(repo.getOrCreateSession('telegram', '22', null, 'Ko').mode).toBe('BOT');
-    expect(repo.getOpenTicketByTopic(888)).toBeNull();
-    db.close();
+    expect((await repo.getOrCreateSession('telegram', '22', null, 'Ko')).mode).toBe('BOT');
+    expect(await repo.getOpenTicketByTopic(888)).toBeNull();
+    await pool.end();
   });
 
   it('never sends duplicate OTP safety reminder and redacts secrets from Ticket Summary Card and relayed messages', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '33', 'lin', 'Lin');
-    repo.appendMessage('telegram', '33', 'user', 'text', 'my otp 482910 help', null);
+    const session = await repo.getOrCreateSession('telegram', '33', 'lin', 'Lin');
+    await repo.appendMessage('telegram', '33', 'user', 'text', 'my otp 482910 help', null);
 
     await bridge.escalate({
       session,
@@ -236,7 +231,7 @@ describe('ForumBridge', () => {
     expect(sentToUser).toHaveLength(1);
     expect(sentToUser[0]).not.toContain('OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့');
 
-    const activeSession = repo.getOrCreateSession('telegram', '33', null, 'Lin');
+    const activeSession = await repo.getOrCreateSession('telegram', '33', null, 'Lin');
     await bridge.forwardUserMessage(
       mkMsg({
         externalUserId: '33',
@@ -260,18 +255,17 @@ describe('ForumBridge', () => {
     expect(sentToTopic).not.toContain('654321');
     expect(sentToTopic).not.toContain('Secret99!');
     expect(sentToTopic).toContain('[REDACTED]');
-    db.close();
+    await pool.end();
   });
 
   it('uses [FB] topic prefix and resolves the channel adapter via resolver for multi-channel admin replies', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const tgAdapter = mkAdapter('telegram');
     const fbAdapter = mkAdapter('messenger');
     (fbAdapter.createForumTopic as ReturnType<typeof vi.fn>).mockResolvedValueOnce(901);
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('messenger', 'fb44', null, 'Hla');
+    const session = await repo.getOrCreateSession('messenger', 'fb44', null, 'Hla');
     await bridge.escalate({
       session,
       msg: mkMsg({
@@ -301,16 +295,15 @@ describe('ForumBridge', () => {
     // Unknown topic is safely ignored
     await bridge.handleAdminTopicMessage(9999, 'admin2', '201', 'orphan reply', resolver);
     expect(resolver).toHaveBeenCalledTimes(1);
-    db.close();
+    await pool.end();
   });
 
   it('moves COLLECTING_HANDOFF session to HUMAN_HANDOFF when an admin replies early', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '55', 'kyaw', 'Kyaw');
+    const session = await repo.getOrCreateSession('telegram', '55', 'kyaw', 'Kyaw');
     await bridge.escalate({
       session,
       msg: mkMsg({ externalUserId: '55', username: 'kyaw', firstName: 'Kyaw' }),
@@ -321,14 +314,16 @@ describe('ForumBridge', () => {
       hadSecret: false,
     });
 
-    expect(repo.getOrCreateSession('telegram', '55', null, 'Kyaw').mode).toBe('COLLECTING_HANDOFF');
+    expect((await repo.getOrCreateSession('telegram', '55', null, 'Kyaw')).mode).toBe(
+      'COLLECTING_HANDOFF',
+    );
     await bridge.handleAdminTopicMessage(888, 'admin1', '300', 'ကျွန်တော် စစ်ပေးနေပါတယ်', adapter);
 
-    const after = repo.getOrCreateSession('telegram', '55', null, 'Kyaw');
+    const after = await repo.getOrCreateSession('telegram', '55', null, 'Kyaw');
     expect(after.mode).toBe('HUMAN_HANDOFF');
     expect(after.active_topic_id).toBe(888);
     expect(after.escalation_reason).toBe('deposit_missing');
-    db.close();
+    await pool.end();
   });
 
   it('does not overwrite early admin takeover or /resolve during handleCollectingReply relay', async () => {
@@ -336,12 +331,11 @@ describe('ForumBridge', () => {
       ['66', 'ကျွန်တော် စစ်ပေးနေပါတယ်', 'HUMAN_HANDOFF'],
       ['67', '/resolve', 'BOT'],
     ] as const) {
-      const db = initDatabase(':memory:');
-      const repo = new SessionRepo(db);
+      const { pool, repo } = await createTestDb();
       const adapter = mkAdapter();
       const bridge = new ForumBridge(repo, -100123);
 
-      const session = repo.getOrCreateSession('telegram', userId, 'u', 'User');
+      const session = await repo.getOrCreateSession('telegram', userId, 'u', 'User');
       await bridge.escalate({
         session,
         msg: mkMsg({ externalUserId: userId, username: 'u', firstName: 'User' }),
@@ -352,7 +346,7 @@ describe('ForumBridge', () => {
         hadSecret: false,
       });
 
-      const collecting = repo.getOrCreateSession('telegram', userId, null, 'User');
+      const collecting = await repo.getOrCreateSession('telegram', userId, null, 'User');
       expect(collecting.mode).toBe('COLLECTING_HANDOFF');
       (adapter.sendText as ReturnType<typeof vi.fn>).mockClear();
       (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
@@ -373,7 +367,7 @@ describe('ForumBridge', () => {
         false,
       );
 
-      const after = repo.getOrCreateSession('telegram', userId, null, 'User');
+      const after = await repo.getOrCreateSession('telegram', userId, null, 'User');
       expect(after.mode).toBe(expectedMode);
       expect(after.handoff_prompt_count).toBe(0);
       const sentTexts = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
@@ -381,7 +375,7 @@ describe('ForumBridge', () => {
       );
       expect(sentTexts.every((t) => !t.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
       expect(sentTexts.every((t) => !t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
-      db.close();
+      await pool.end();
     }
   });
 
@@ -400,12 +394,11 @@ describe('ForumBridge', () => {
 
     for (let i = 0; i < negatives.length; i += 1) {
       const phrase = negatives[i]!;
-      const db = initDatabase(':memory:');
-      const repo = new SessionRepo(db);
+      const { pool, repo } = await createTestDb();
       const adapter = mkAdapter();
       const bridge = new ForumBridge(repo, -100123);
       const userId = `neg${i}`;
-      const session = repo.getOrCreateSession('telegram', userId, null, 'U');
+      const session = await repo.getOrCreateSession('telegram', userId, null, 'U');
 
       await bridge.escalate({
         session,
@@ -417,9 +410,9 @@ describe('ForumBridge', () => {
         hadSecret: false,
       });
 
-      const after = repo.getOrCreateSession('telegram', userId, null, 'U');
+      const after = await repo.getOrCreateSession('telegram', userId, null, 'U');
       expect(after.handoff_bff_name, `phrase "${phrase}"`).toBeNull();
-      db.close();
+      await pool.end();
     }
 
     const positives: Array<[string, string]> = [
@@ -432,12 +425,11 @@ describe('ForumBridge', () => {
 
     for (let i = 0; i < positives.length; i += 1) {
       const [phrase, expected] = positives[i]!;
-      const db = initDatabase(':memory:');
-      const repo = new SessionRepo(db);
+      const { pool, repo } = await createTestDb();
       const adapter = mkAdapter();
       const bridge = new ForumBridge(repo, -100123);
       const userId = `pos${i}`;
-      const session = repo.getOrCreateSession('telegram', userId, null, 'U');
+      const session = await repo.getOrCreateSession('telegram', userId, null, 'U');
 
       await bridge.escalate({
         session,
@@ -449,19 +441,18 @@ describe('ForumBridge', () => {
         hadSecret: false,
       });
 
-      const after = repo.getOrCreateSession('telegram', userId, null, 'U');
+      const after = await repo.getOrCreateSession('telegram', userId, null, 'U');
       expect(after.handoff_bff_name, `phrase "${phrase}"`).toBe(expected);
-      db.close();
+      await pool.end();
     }
   });
 
   it('suppresses raw media forward when hadSecret has no mediaFileId, passes sanitizedCaption with mediaFileId, and keeps 3-arg call when clean', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '77', 's', 'Su');
+    const session = await repo.getOrCreateSession('telegram', '77', 's', 'Su');
     // Escalation with secret photo and mediaFileId uses sanitizedCaption options
     await bridge.escalate({
       session,
@@ -489,7 +480,7 @@ describe('ForumBridge', () => {
     });
 
     // Secret media without mediaFileId skips forwardMessageToTopic and posts redacted notice
-    const collecting = repo.getOrCreateSession('telegram', '77', null, 'Su');
+    const collecting = await repo.getOrCreateSession('telegram', '77', null, 'Su');
     (adapter.forwardMessageToTopic as ReturnType<typeof vi.fn>).mockClear();
     (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockClear();
     await bridge.handleCollectingReply(
@@ -516,7 +507,7 @@ describe('ForumBridge', () => {
     expect(topicNotices).not.toContain('9999');
 
     // Clean photo (hadSecret=false) preserves 3-arg forwardMessageToTopic call
-    const active = repo.getOrCreateSession('telegram', '77', null, 'Su');
+    const active = await repo.getOrCreateSession('telegram', '77', null, 'Su');
     (adapter.forwardMessageToTopic as ReturnType<typeof vi.fn>).mockClear();
     await bridge.forwardUserMessage(
       mkMsg({
@@ -535,12 +526,11 @@ describe('ForumBridge', () => {
       false,
     );
     expect(adapter.forwardMessageToTopic).toHaveBeenCalledWith(888, '77', '22');
-    db.close();
+    await pool.end();
   });
 
   it('sends TICKET_RESOLVED_REPLY and records bot messages even when closeForumTopic throws', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     (adapter.closeForumTopic as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new Error('TOPIC_CLOSED'),
@@ -548,7 +538,7 @@ describe('ForumBridge', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '88', 'n', 'N');
+    const session = await repo.getOrCreateSession('telegram', '88', 'n', 'N');
     await bridge.escalate({
       session,
       msg: mkMsg({ externalUserId: '88', username: 'n', firstName: 'N', text: 'admin' }),
@@ -563,24 +553,22 @@ describe('ForumBridge', () => {
 
     expect(warnSpy).toHaveBeenCalled();
     expect(adapter.sendText).toHaveBeenLastCalledWith('88', expect.stringContaining('ဖြေရှင်းပြီးပါပြီ'));
-    const botMessages = repo
-      .getRecentMessages('telegram', '88', 20)
+    const botMessages = (await repo.getRecentMessages('telegram', '88', 20))
       .filter((m) => m.role === 'bot')
       .map((m) => m.text_sanitized);
     expect(botMessages.some((t) => t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
     expect(botMessages.some((t) => t.includes('ဖြေရှင်းပြီးပါပြီ'))).toBe(true);
     warnSpy.mockRestore();
-    db.close();
+    await pool.end();
   });
 
   it('truncates long topic relay messages safely without splitting surrogate pairs and clips topic title to 128 chars', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
     const longName = '⚽'.repeat(100);
-    const session = repo.getOrCreateSession('telegram', '90', 'long', longName);
+    const session = await repo.getOrCreateSession('telegram', '90', 'long', longName);
     const burstText = 'က'.repeat(3000) + '😀'.repeat(1000);
     await bridge.escalate({
       session,
@@ -596,7 +584,7 @@ describe('ForumBridge', () => {
     expect(createdTitle.length).toBeLessThanOrEqual(128);
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(createdTitle)).toBe(false);
 
-    const active = repo.getOrCreateSession('telegram', '90', null, longName);
+    const active = await repo.getOrCreateSession('telegram', '90', null, longName);
     await bridge.forwardUserMessage(
       mkMsg({ externalUserId: '90', username: 'long', firstName: longName, text: burstText, messageId: '2' }),
       adapter,
@@ -610,7 +598,7 @@ describe('ForumBridge', () => {
       expect(text.length).toBeLessThanOrEqual(4000);
       expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)).toBe(false);
     }
-    db.close();
+    await pool.end();
   });
 
   it('does not resurrect a ticket resolved or taken over during async escalate() topic posting', async () => {
@@ -618,12 +606,11 @@ describe('ForumBridge', () => {
       ['91', '/resolve', 'BOT'],
       ['92', 'ကျွန်တော် စစ်ပေးနေပါတယ်', 'HUMAN_HANDOFF'],
     ] as const) {
-      const db = initDatabase(':memory:');
-      const repo = new SessionRepo(db);
+      const { pool, repo } = await createTestDb();
       const adapter = mkAdapter();
       const bridge = new ForumBridge(repo, -100123);
 
-      const session = repo.getOrCreateSession('telegram', userId, 'r', 'Race');
+      const session = await repo.getOrCreateSession('telegram', userId, 'r', 'Race');
       (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
         await bridge.handleAdminTopicMessage(888, 'admin1', '600', adminText, adapter);
       });
@@ -638,27 +625,26 @@ describe('ForumBridge', () => {
         hadSecret: false,
       });
 
-      const after = repo.getOrCreateSession('telegram', userId, null, 'Race');
+      const after = await repo.getOrCreateSession('telegram', userId, null, 'Race');
       expect(after.mode).toBe(expectedMode);
       const sentTexts = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
         String(c[1]),
       );
       expect(sentTexts.every((t) => !t.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
       expect(sentTexts.every((t) => !t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
-      db.close();
+      await pool.end();
     }
   });
 
   it('extracts +95-9 dashed phone numbers and prefers open ticket topic id over stale session topic id', async () => {
-    const db = initDatabase(':memory:');
-    const repo = new SessionRepo(db);
+    const { pool, repo } = await createTestDb();
     const adapter = mkAdapter();
     const bridge = new ForumBridge(repo, -100123);
 
-    const session = repo.getOrCreateSession('telegram', '93', 'p', 'Phone');
-    repo.createTicket('telegram', '93', 777, 'deposit_missing');
-    repo.updateMode('telegram', '93', 'BOT', 555, null);
-    const staleSession = repo.getOrCreateSession('telegram', '93', null, 'Phone');
+    await repo.getOrCreateSession('telegram', '93', 'p', 'Phone');
+    await repo.createTicket('telegram', '93', 777, 'deposit_missing');
+    await repo.updateMode('telegram', '93', 'BOT', 555, null);
+    const staleSession = await repo.getOrCreateSession('telegram', '93', null, 'Phone');
 
     await bridge.escalate({
       session: staleSession,
@@ -671,10 +657,12 @@ describe('ForumBridge', () => {
     });
 
     expect(adapter.sendTopicText).toHaveBeenCalledWith(777, expect.any(String));
-    const after = repo.getOrCreateSession('telegram', '93', null, 'Phone');
+    const after = await repo.getOrCreateSession('telegram', '93', null, 'Phone');
     expect(after.handoff_contact).toBe('+95-9-123-456-789');
-    const botMsgs = repo.getRecentMessages('telegram', '93', 10).filter((m) => m.role === 'bot');
+    const botMsgs = (await repo.getRecentMessages('telegram', '93', 10)).filter(
+      (m) => m.role === 'bot',
+    );
     expect(botMsgs.some((m) => m.text_sanitized.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
-    db.close();
+    await pool.end();
   });
 });

@@ -130,7 +130,7 @@ export class MessagePipeline {
    * Processes one normalized inbound message using the session's current routing mode.
    */
   async handleInbound(msg: InboundMessage, adapter: ChannelAdapter): Promise<void> {
-    const session = this.repo.getOrCreateSession(
+    const session = await this.repo.getOrCreateSession(
       msg.channel,
       msg.externalUserId,
       msg.username ?? null,
@@ -139,7 +139,7 @@ export class MessagePipeline {
 
     if (session.mode === 'HUMAN_HANDOFF' || session.mode === 'COLLECTING_HANDOFF') {
       const { sanitizedText, hadSecret } = sanitizeInboundText(msg);
-      this.repo.appendMessage(
+      await this.repo.appendMessage(
         msg.channel,
         msg.externalUserId,
         'user',
@@ -168,9 +168,9 @@ export class MessagePipeline {
 
     const dfsSnapshot = this.dfsSync.getSnapshot();
     const decision = runPreGuard(msg, session, dfsSnapshot);
-    const history = this.repo.getRecentMessages(msg.channel, msg.externalUserId, 8);
+    const history = await this.repo.getRecentMessages(msg.channel, msg.externalUserId, 8);
 
-    this.repo.appendMessage(
+    await this.repo.appendMessage(
       msg.channel,
       msg.externalUserId,
       'user',
@@ -198,7 +198,7 @@ export class MessagePipeline {
       await this.sendAndRecordBotReply(msg, adapter, finalReply, null);
 
       if (msg.contentType === 'text' && START_COMMAND_RE.test((msg.text ?? '').trim())) {
-        this.repo.markDisclosed(msg.channel, msg.externalUserId);
+        await this.repo.markDisclosed(msg.channel, msg.externalUserId);
       }
       return;
     }
@@ -267,13 +267,13 @@ export class MessagePipeline {
       let latestSession = session;
       const normalizedInfo = normalizeHandoffInfo(llmOutput.extracted_handoff_info);
       if (hasAnyHandoffInfo(normalizedInfo)) {
-        this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
+        await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
           bff_name: normalizedInfo.bff_name,
           contact: normalizedInfo.contact,
           action: normalizedInfo.action_summary,
           time: normalizedInfo.occurred_at,
         });
-        latestSession = this.repo.getOrCreateSession(
+        latestSession = await this.repo.getOrCreateSession(
           msg.channel,
           msg.externalUserId,
           msg.username ?? null,
@@ -334,7 +334,7 @@ export class MessagePipeline {
     await this.sendAndRecordBotReply(msg, adapter, finalReply, llmOutput.intent);
 
     if (session.disclosed_bot === 0) {
-      this.repo.markDisclosed(msg.channel, msg.externalUserId);
+      await this.repo.markDisclosed(msg.channel, msg.externalUserId);
     }
   }
 
@@ -345,7 +345,7 @@ export class MessagePipeline {
     intent: string | null,
   ): Promise<void> {
     await adapter.sendText(msg.externalUserId, text);
-    this.repo.appendMessage(msg.channel, msg.externalUserId, 'bot', 'text', text, intent);
+    await this.repo.appendMessage(msg.channel, msg.externalUserId, 'bot', 'text', text, intent);
   }
 
   private reportError(err: unknown): void {

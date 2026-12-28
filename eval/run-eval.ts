@@ -20,8 +20,9 @@ import {
 } from '../src/engine/preGuard.js';
 import { ForumBridge, HANDOFF_CONFIRMED_REPLY } from '../src/handoff/forumBridge.js';
 import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
+import { newDb } from 'pg-mem';
 import { KbLoader, type KbContext } from '../src/knowledge/kbLoader.js';
-import { initDatabase } from '../src/state/db.js';
+import { initDatabase, type PgPoolLike } from '../src/state/db.js';
 import { SessionRepo, type SessionRecord } from '../src/state/sessionRepo.js';
 
 export interface EvalCase {
@@ -95,6 +96,7 @@ const MONEY_OR_PRIZE_RE =
 function createBaseSession(): SessionRecord {
   const now = '2026-12-27T10:00:00.000Z';
   return {
+    project_id: 'bff',
     channel: 'telegram',
     external_user_id: 'eval-user-1',
     username: 'eval_user',
@@ -108,6 +110,7 @@ function createBaseSession(): SessionRecord {
     handoff_time: null,
     handoff_prompt_count: 0,
     disclosed_bot: 0,
+    metadata: {},
     created_at: now,
     updated_at: now,
   };
@@ -628,10 +631,13 @@ async function runBridgeEscalation(
   hadSecret: boolean,
   extractedInfo?: GeminiOutput['extracted_handoff_info'],
 ): Promise<string> {
-  const db = initDatabase(':memory:');
+  const mem = newDb();
+  const pgAdapter = mem.adapters.createPg();
+  const pool = new pgAdapter.Pool() as unknown as PgPoolLike;
+  await initDatabase({ pool });
   try {
-    const repo = new SessionRepo(db);
-    const session = repo.getOrCreateSession(
+    const repo = new SessionRepo(pool);
+    const session = await repo.getOrCreateSession(
       msg.channel,
       msg.externalUserId,
       msg.username ?? null,
@@ -672,7 +678,7 @@ async function runBridgeEscalation(
       is_sensitive_money_or_complaint: true,
     }).reply;
   } finally {
-    db.close();
+    await pool.end();
   }
 }
 

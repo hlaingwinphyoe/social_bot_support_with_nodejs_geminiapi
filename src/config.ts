@@ -37,10 +37,14 @@ const envSchema = z.object({
   DFS_SYNC_INTERVAL_MS: optionalIntWithDefault(300000),
   DFS_STALE_AFTER_MS: optionalIntWithDefault(3600000),
   DEBOUNCE_MS: optionalIntWithDefault(1500, { min: 0 }),
-  SQLITE_PATH: optionalStringWithDefault('./data/bot.db'),
+  DATABASE_URL: nonEmptyEnvString().refine(
+    (u) => u.startsWith('postgres://') || u.startsWith('postgresql://'),
+    'DATABASE_URL must start with postgres:// or postgresql://',
+  ),
+  DATABASE_SSL: optionalBoolWithDefault(false),
+  DATA_DIR: optionalStringWithDefault('./data'),
   RATE_LIMIT_MAX_PER_MIN: optionalIntWithDefault(10),
   RATE_LIMIT_WINDOW_MS: optionalIntWithDefault(60000),
-  SQLITE_BACKUP_KEEP_DAYS: optionalIntWithDefault(7),
   OPS_ALERT_COOLDOWN_MS: optionalIntWithDefault(1800000),
   AUTO_SET_WEBHOOK: optionalBoolWithDefault(true),
 });
@@ -58,10 +62,11 @@ export interface AppConfig {
   dfsSyncIntervalMs: number;
   dfsStaleAfterMs: number;
   debounceMs: number;
-  sqlitePath: string;
+  databaseUrl: string;
+  databaseSsl: boolean;
+  dataDir: string;
   rateLimitMaxPerMin: number;
   rateLimitWindowMs: number;
-  sqliteBackupKeepDays: number;
   opsAlertCooldownMs: number;
   autoSetWebhook: boolean;
 }
@@ -84,10 +89,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dfsSyncIntervalMs: parsed.DFS_SYNC_INTERVAL_MS,
     dfsStaleAfterMs: parsed.DFS_STALE_AFTER_MS,
     debounceMs: parsed.DEBOUNCE_MS,
-    sqlitePath: parsed.SQLITE_PATH,
+    databaseUrl: parsed.DATABASE_URL,
+    databaseSsl: parsed.DATABASE_SSL,
+    dataDir: parsed.DATA_DIR,
     rateLimitMaxPerMin: parsed.RATE_LIMIT_MAX_PER_MIN,
     rateLimitWindowMs: parsed.RATE_LIMIT_WINDOW_MS,
-    sqliteBackupKeepDays: parsed.SQLITE_BACKUP_KEEP_DAYS,
     opsAlertCooldownMs: parsed.OPS_ALERT_COOLDOWN_MS,
     autoSetWebhook: parsed.AUTO_SET_WEBHOOK,
   };

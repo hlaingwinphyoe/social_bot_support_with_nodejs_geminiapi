@@ -277,21 +277,21 @@ export class ForumBridge implements ForumBridgePort {
       extractedPatch.action ||
       extractedPatch.time
     ) {
-      this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, extractedPatch);
+      await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, extractedPatch);
     }
 
-    let latest = this.refreshSession(msg, session);
+    let latest = await this.refreshSession(msg, session);
 
     if (intakeKind === 'account') {
       const heuristicPatch = extractHandoffPatch(redactedText, latest);
       if (hasPatchValues(heuristicPatch)) {
-        this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, heuristicPatch);
-        latest = this.refreshSession(msg, latest);
+        await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, heuristicPatch);
+        latest = await this.refreshSession(msg, latest);
       }
     }
 
     const { topicId, created } = await this.ensureTopic(latest, msg, adapter, reason);
-    const history = this.repo.getRecentMessages(msg.channel, msg.externalUserId, 6);
+    const history = await this.repo.getRecentMessages(msg.channel, msg.externalUserId, 6);
 
     if (created) {
       const card = buildTicketCard(latest, msg, reason, intakeKind, redactedText, history);
@@ -304,14 +304,14 @@ export class ForumBridge implements ForumBridgePort {
       await this.relayMediaToTopic(topicId, msg, adapter, redactedText, hadSecret, false);
     }
 
-    const openTicket = this.repo.getOpenTicketByTopic(topicId);
-    const postRelaySession = this.refreshSession(msg, latest);
+    const openTicket = await this.repo.getOpenTicketByTopic(topicId);
+    const postRelaySession = await this.refreshSession(msg, latest);
     if (!openTicket || postRelaySession.mode === 'HUMAN_HANDOFF') {
       return;
     }
 
     if (intakeKind === 'safety_or_human') {
-      this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
+      await this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
       await this.sendAndRecordBotText(
         msg.channel,
         msg.externalUserId,
@@ -323,7 +323,7 @@ export class ForumBridge implements ForumBridgePort {
 
     const missing = getMissingFields(postRelaySession);
     if (missing.length === 0 || postRelaySession.handoff_prompt_count >= MAX_HANDOFF_PROMPTS) {
-      this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
+      await this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
       await this.sendAndRecordBotText(
         msg.channel,
         msg.externalUserId,
@@ -333,7 +333,7 @@ export class ForumBridge implements ForumBridgePort {
       return;
     }
 
-    this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
+    await this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
     await this.sendAndRecordBotText(
       msg.channel,
       msg.externalUserId,
@@ -359,22 +359,22 @@ export class ForumBridge implements ForumBridgePort {
 
     const patch = extractHandoffPatch(redactedText, session);
     if (hasPatchValues(patch)) {
-      this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, patch);
+      await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, patch);
     }
 
     await this.relayUserMessageToTopic(topicId, msg, adapter, redactedText, hadSecret);
 
-    const afterRelay = this.refreshSession(msg, session);
+    const afterRelay = await this.refreshSession(msg, session);
     if (afterRelay.mode !== 'COLLECTING_HANDOFF') {
       return;
     }
 
-    const promptCount = this.repo.incrementHandoffPromptCount(msg.channel, msg.externalUserId);
-    const updated = this.refreshSession(msg, afterRelay);
+    const promptCount = await this.repo.incrementHandoffPromptCount(msg.channel, msg.externalUserId);
+    const updated = await this.refreshSession(msg, afterRelay);
     const missing = getMissingFields(updated);
 
     if (missing.length === 0 || promptCount >= MAX_HANDOFF_PROMPTS) {
-      this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
+      await this.repo.updateMode(msg.channel, msg.externalUserId, 'HUMAN_HANDOFF', topicId, reason);
       await this.sendSafeTopicText(
         adapter,
         topicId,
@@ -390,7 +390,7 @@ export class ForumBridge implements ForumBridgePort {
     }
 
     if (updated.mode !== 'COLLECTING_HANDOFF' || updated.active_topic_id !== topicId) {
-      this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
+      await this.repo.updateMode(msg.channel, msg.externalUserId, 'COLLECTING_HANDOFF', topicId, reason);
     }
     await this.sendAndRecordBotText(
       msg.channel,
@@ -427,7 +427,7 @@ export class ForumBridge implements ForumBridgePort {
     text: string,
     adapterOrResolver: ChannelAdapter | ((channel: ChannelType) => ChannelAdapter),
   ): Promise<void> {
-    const ticket = this.repo.getOpenTicketByTopic(topicId);
+    const ticket = await this.repo.getOpenTicketByTopic(topicId);
     if (!ticket) {
       return;
     }
@@ -441,7 +441,7 @@ export class ForumBridge implements ForumBridgePort {
     }
 
     if (RESOLVE_COMMAND_RE.test(trimmed)) {
-      this.repo.resolveTicketByTopic(topicId, adminName);
+      await this.repo.resolveTicketByTopic(topicId, adminName);
       try {
         await adapter.closeForumTopic(topicId);
       } catch (err) {
@@ -457,9 +457,9 @@ export class ForumBridge implements ForumBridgePort {
       return;
     }
 
-    const session = this.repo.getOrCreateSession(ticket.channel, ticket.external_user_id);
+    const session = await this.repo.getOrCreateSession(ticket.channel, ticket.external_user_id);
     if (session.mode !== 'HUMAN_HANDOFF') {
-      this.repo.updateMode(
+      await this.repo.updateMode(
         ticket.channel,
         ticket.external_user_id,
         'HUMAN_HANDOFF',
@@ -470,7 +470,7 @@ export class ForumBridge implements ForumBridgePort {
 
     await adapter.copyAdminMessageToUser(ticket.external_user_id, this.adminGroupId, messageId);
     const redactedAdminText = safeRedact(trimmed);
-    this.repo.appendMessage(
+    await this.repo.appendMessage(
       ticket.channel,
       ticket.external_user_id,
       'admin',
@@ -486,7 +486,7 @@ export class ForumBridge implements ForumBridgePort {
     adapter: ChannelAdapter,
     reason: string,
   ): Promise<{ topicId: number; created: boolean }> {
-    const openTicket = this.repo.getOpenTicketByUser(msg.channel, msg.externalUserId);
+    const openTicket = await this.repo.getOpenTicketByUser(msg.channel, msg.externalUserId);
     const existingTopicId = openTicket?.forum_topic_id ?? session.active_topic_id ?? null;
     if (existingTopicId !== null) {
       return { topicId: existingTopicId, created: false };
@@ -498,7 +498,7 @@ export class ForumBridge implements ForumBridgePort {
       msg.externalUserId,
     );
     const topicId = await adapter.createForumTopic(title);
-    this.repo.createTicket(msg.channel, msg.externalUserId, topicId, reason);
+    await this.repo.createTicket(msg.channel, msg.externalUserId, topicId, reason);
     return { topicId, created: true };
   }
 
@@ -567,10 +567,13 @@ export class ForumBridge implements ForumBridgePort {
     text: string,
   ): Promise<void> {
     await adapter.sendText(externalUserId, text);
-    this.repo.appendMessage(channel, externalUserId, 'bot', 'text', text, null);
+    await this.repo.appendMessage(channel, externalUserId, 'bot', 'text', text, null);
   }
 
-  private refreshSession(msg: InboundMessage, fallback: SessionRecord): SessionRecord {
+  private async refreshSession(
+    msg: InboundMessage,
+    fallback: SessionRecord,
+  ): Promise<SessionRecord> {
     return this.repo.getOrCreateSession(
       msg.channel,
       msg.externalUserId,

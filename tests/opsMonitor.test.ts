@@ -38,13 +38,13 @@ describe('OpsMonitor', () => {
     monitor.recordRateLimited();
 
     const report = monitor.formatStatusReport({
-      sqliteOk: true,
+      dbOk: true,
       kbLoaded: true,
       openTickets: 2,
       dfsSnapshot: null,
       dfsAgeMs: null,
     });
-    expect(report).toContain('SQLite: OK | KB: OK');
+    expect(report).toContain('Postgres: OK | KB: OK');
     expect(report).toContain('Open Tickets: 2');
     expect(report).toContain('Processed: 1 | Rate-limited: 1');
     expect(report).toContain('DFS=0');

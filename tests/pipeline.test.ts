@@ -1,16 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { initDatabase } from '../src/state/db.js';
-import { SessionRepo } from '../src/state/sessionRepo.js';
 import { MessagePipeline } from '../src/engine/pipeline.js';
 import { SECRET_SAFETY_REMINDER } from '../src/engine/preGuard.js';
 import type { ChannelAdapter, InboundMessage } from '../src/channels/types.js';
 import type { DfsLiveSnapshot } from '../src/knowledge/dfsSync.js';
+import { createTestDb } from './helpers/testDb.js';
 
 const SECRET_REMINDER = SECRET_SAFETY_REMINDER;
 
-function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
-  const db = initDatabase(':memory:');
-  const repo = new SessionRepo(db);
+async function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
+  const { pool, repo } = await createTestDb();
   const adapter: ChannelAdapter = {
     channel: 'telegram',
     sendText: vi.fn(async () => {}),
@@ -44,7 +42,7 @@ function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
     forumBridge: bridge,
   });
 
-  return { db, repo, adapter, bridge, gemini, pipeline };
+  return { pool, repo, adapter, bridge, gemini, pipeline };
 }
 
 const makeMsg = (overrides: Partial<InboundMessage> = {}): InboundMessage => ({
@@ -87,7 +85,7 @@ const paidSnapshot: DfsLiveSnapshot = {
 
 describe('MessagePipeline', () => {
   it('routes BOT mode through Gemini + postGuard, marks disclosed_bot, and falls back to escalation on Gemini error', async () => {
-    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const { pool, repo, adapter, bridge, gemini, pipeline } = await createTestHarness();
     gemini.generateReply
       .mockResolvedValueOnce({
         reply: 'လုံးလုံး (bot) ပါ သူငယ်ချင်း — DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ် ⚽⚽',
@@ -111,7 +109,7 @@ describe('MessagePipeline', () => {
       '500',
       'လုံးလုံး (bot) ပါ သူငယ်ချင်း — DFS မှာ ၁၀ ပွဲ ခန့်မှန်းရပါတယ် ⚽',
     );
-    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
+    expect((await repo.getOrCreateSession('telegram', '500', null, 'Su')).disclosed_bot).toBe(1);
     const firstHistoryArg = gemini.generateReply.mock.calls[0]?.[0].history;
     expect(firstHistoryArg).toEqual([]);
 
@@ -125,11 +123,11 @@ describe('MessagePipeline', () => {
     );
     const secondHistoryArg = gemini.generateReply.mock.calls[1]?.[0].history;
     expect(secondHistoryArg).toHaveLength(2);
-    db.close();
+    await pool.end();
   });
 
   it('preserves safety reminder and stores only sanitizedText when hadSecret is true across direct_reply, needs_llm, and escalate', async () => {
-    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const { pool, repo, adapter, bridge, gemini, pipeline } = await createTestHarness();
 
     await pipeline.handleInbound(
       makeMsg({ text: 'BXB promo OTP 482910', messageId: '1' }),
@@ -180,27 +178,27 @@ describe('MessagePipeline', () => {
       }),
     );
 
-    const saved = repo.getRecentMessages('telegram', '500', 20);
+    const saved = await repo.getRecentMessages('telegram', '500', 20);
     const allText = saved.map((m) => m.text_sanitized).join(' ');
     expect(allText).not.toContain('482910');
     expect(allText).not.toContain('654321');
     expect(allText).not.toContain('9988');
-    db.close();
+    await pool.end();
   });
 
   it('marks disclosed_bot on /start greeting and not on non-disclosing deflections', async () => {
-    const { db, repo, adapter, pipeline } = createTestHarness();
+    const { pool, repo, adapter, pipeline } = await createTestHarness();
 
     await pipeline.handleInbound(makeMsg({ text: 'BXB promo', messageId: '1' }), adapter);
-    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(0);
+    expect((await repo.getOrCreateSession('telegram', '500', null, 'Su')).disclosed_bot).toBe(0);
 
     await pipeline.handleInbound(makeMsg({ text: '/start', messageId: '2' }), adapter);
-    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
-    db.close();
+    expect((await repo.getOrCreateSession('telegram', '500', null, 'Su')).disclosed_bot).toBe(1);
+    await pool.end();
   });
 
   it('escalates paid contest queries even if Gemini sets should_escalate false for dfs_live or dfs_rules', async () => {
-    const { db, adapter, bridge, gemini, pipeline } = createTestHarness(paidSnapshot);
+    const { pool, adapter, bridge, gemini, pipeline } = await createTestHarness(paidSnapshot);
     gemini.generateReply.mockResolvedValueOnce({
       reply: 'ဒီနေ့ ၁၀ ပွဲပါ',
       intent: 'dfs_live',
@@ -224,11 +222,11 @@ describe('MessagePipeline', () => {
       }),
     );
     expect(adapter.sendText).not.toHaveBeenCalled();
-    db.close();
+    await pool.end();
   });
 
   it('merges extracted handoff info and escalates when Gemini requests escalation without marking disclosed', async () => {
-    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const { pool, repo, adapter, bridge, gemini, pipeline } = await createTestHarness();
     gemini.generateReply.mockResolvedValueOnce({
       reply: 'Admin အဖွဲ့ဆီ လွှဲပေးပါမယ်',
       intent: 'escalate',
@@ -244,7 +242,7 @@ describe('MessagePipeline', () => {
     });
 
     await pipeline.handleInbound(makeMsg({ text: 'ကိစ္စတစ်ခု အကူအညီလိုလို့', messageId: '1' }), adapter);
-    const session = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    const session = await repo.getOrCreateSession('telegram', '500', null, 'Su');
     expect(session.handoff_bff_name).toBe('Su Su');
     expect(session.handoff_contact).toBe('09123456789');
     expect(session.handoff_action).toBe('coin deposit');
@@ -255,13 +253,13 @@ describe('MessagePipeline', () => {
         intakeKind: 'account',
       }),
     );
-    db.close();
+    await pool.end();
   });
 
   it('routes COLLECTING_HANDOFF and HUMAN_HANDOFF sessions directly to forumBridge with redacted text', async () => {
-    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
-    repo.getOrCreateSession('telegram', '500', null, 'Su');
-    repo.updateMode('telegram', '500', 'COLLECTING_HANDOFF', 77, 'payment_or_prize_pending');
+    const { pool, repo, adapter, bridge, gemini, pipeline } = await createTestHarness();
+    await repo.getOrCreateSession('telegram', '500', null, 'Su');
+    await repo.updateMode('telegram', '500', 'COLLECTING_HANDOFF', 77, 'payment_or_prize_pending');
 
     await pipeline.handleInbound(
       makeMsg({ text: 'Su Su otp 112233', messageId: '1' }),
@@ -277,7 +275,7 @@ describe('MessagePipeline', () => {
     );
     expect(adapter.sendText).toHaveBeenLastCalledWith('500', SECRET_REMINDER);
 
-    repo.updateMode('telegram', '500', 'HUMAN_HANDOFF', 77, 'payment_or_prize_pending');
+    await repo.updateMode('telegram', '500', 'HUMAN_HANDOFF', 77, 'payment_or_prize_pending');
     await pipeline.handleInbound(
       makeMsg({ text: 'ဒီမှာပါ password: Secret99!', messageId: '2' }),
       adapter,
@@ -292,15 +290,15 @@ describe('MessagePipeline', () => {
     );
     expect(gemini.generateReply).not.toHaveBeenCalled();
 
-    const saved = repo.getRecentMessages('telegram', '500', 10);
+    const saved = await repo.getRecentMessages('telegram', '500', 10);
     const allText = saved.map((m) => m.text_sanitized).join(' ');
     expect(allText).not.toContain('112233');
     expect(allText).not.toContain('Secret99!');
-    db.close();
+    await pool.end();
   });
 
   it('escalates safely if postGuard strips the reply down to empty text', async () => {
-    const { db, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const { pool, adapter, bridge, gemini, pipeline } = await createTestHarness();
     gemini.generateReply.mockResolvedValueOnce({
       reply: '😊',
       intent: 'unknown',
@@ -323,11 +321,11 @@ describe('MessagePipeline', () => {
         intakeKind: 'safety_or_human',
       }),
     );
-    db.close();
+    await pool.end();
   });
 
   it('classifies self_harm escalation reason from Gemini as safety_or_human', async () => {
-    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    const { pool, bridge, adapter, gemini, pipeline } = await createTestHarness();
     gemini.generateReply.mockResolvedValueOnce({
       reply: 'အက်မင်နဲ့ ချက်ချင်း ချိတ်ပေးပါမယ်',
       intent: 'escalate',
@@ -349,11 +347,11 @@ describe('MessagePipeline', () => {
         intakeKind: 'safety_or_human',
       }),
     );
-    db.close();
+    await pool.end();
   });
 
   it('strips emojis from /start greeting when message also contains a secret', async () => {
-    const { db, repo, adapter, pipeline } = createTestHarness();
+    const { pool, repo, adapter, pipeline } = await createTestHarness();
 
     await pipeline.handleInbound(
       makeMsg({ text: '/start OTP 123456', messageId: '1' }),
@@ -365,14 +363,14 @@ describe('MessagePipeline', () => {
     expect(sentText).toContain(SECRET_REMINDER);
     expect(sentText).not.toContain('⚽');
     expect(sentText).not.toContain('123456');
-    expect(repo.getOrCreateSession('telegram', '500', null, 'Su').disclosed_bot).toBe(1);
-    const saved = repo.getRecentMessages('telegram', '500', 5);
+    expect((await repo.getOrCreateSession('telegram', '500', null, 'Su')).disclosed_bot).toBe(1);
+    const saved = await repo.getRecentMessages('telegram', '500', 5);
     expect(saved.map((m) => m.text_sanitized).join(' ')).not.toContain('123456');
-    db.close();
+    await pool.end();
   });
 
   it('does not merge extracted_handoff_info on non-escalating BOT turns and trims whitespace on escalating turns', async () => {
-    const { db, repo, adapter, bridge, gemini, pipeline } = createTestHarness();
+    const { pool, repo, adapter, bridge, gemini, pipeline } = await createTestHarness();
     const mergeSpy = vi.spyOn(repo, 'mergeHandoffInfo');
 
     gemini.generateReply
@@ -418,7 +416,7 @@ describe('MessagePipeline', () => {
 
     await pipeline.handleInbound(makeMsg({ text: 'DFS အကြောင်း', messageId: '1' }), adapter);
     expect(mergeSpy).not.toHaveBeenCalled();
-    const afterNonEscalate = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    const afterNonEscalate = await repo.getOrCreateSession('telegram', '500', null, 'Su');
     expect(afterNonEscalate.handoff_bff_name).toBeNull();
     expect(afterNonEscalate.handoff_contact).toBeNull();
     expect(afterNonEscalate.handoff_action).toBeNull();
@@ -439,7 +437,7 @@ describe('MessagePipeline', () => {
 
     await pipeline.handleInbound(makeMsg({ text: 'Su Su ကိစ္စ', messageId: '3' }), adapter);
     expect(mergeSpy).toHaveBeenCalledOnce();
-    const afterEscalate = repo.getOrCreateSession('telegram', '500', null, 'Su');
+    const afterEscalate = await repo.getOrCreateSession('telegram', '500', null, 'Su');
     expect(afterEscalate.handoff_bff_name).toBe('Su Su');
     expect(afterEscalate.handoff_contact).toBeNull();
     expect(afterEscalate.handoff_action).toBe('coin deposit');
@@ -454,11 +452,11 @@ describe('MessagePipeline', () => {
         },
       }),
     );
-    db.close();
+    await pool.end();
   });
 
   it('classifies safety-adjacent, human-adjacent, null, and blank escalation reasons as safety_or_human', async () => {
-    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    const { pool, bridge, adapter, gemini, pipeline } = await createTestHarness();
     const reasons: Array<string | null> = [
       'under_18',
       'minor',
@@ -498,11 +496,11 @@ describe('MessagePipeline', () => {
         }),
       );
     }
-    db.close();
+    await pool.end();
   });
 
   it('defaults unrecognized escalation reasons to safety_or_human and routes explicit account codes to account', async () => {
-    const { db, bridge, adapter, gemini, pipeline } = createTestHarness();
+    const { pool, bridge, adapter, gemini, pipeline } = await createTestHarness();
     const cases: Array<{ reason: string; expected: 'safety_or_human' | 'account' }> = [
       { reason: 'under_age', expected: 'safety_or_human' },
       { reason: 'harassment', expected: 'safety_or_human' },
@@ -543,11 +541,11 @@ describe('MessagePipeline', () => {
         }),
       );
     }
-    db.close();
+    await pool.end();
   });
 
   it('preserves SECRET_SAFETY_REMINDER when postGuard rewrites a BXB promo reply and enforces 4-line / 450-char caps', async () => {
-    const { db, adapter, gemini, pipeline } = createTestHarness();
+    const { pool, adapter, gemini, pipeline } = await createTestHarness();
     gemini.generateReply
       .mockResolvedValueOnce({
         reply: 'BXB မြန်မာကြေး → Promotion Active → 500 ကျပ် ⚽',
@@ -593,6 +591,6 @@ describe('MessagePipeline', () => {
     expect(cappedReply.startsWith(SECRET_REMINDER)).toBe(true);
     expect(cappedReply.split('\n').length).toBeLessThanOrEqual(4);
     expect(cappedReply.length).toBeLessThanOrEqual(450);
-    db.close();
+    await pool.end();
   });
 });
