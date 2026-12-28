@@ -22,6 +22,7 @@ describe('loadConfig', () => {
     expect(cfg.geminiApiKey).toBe('gemini-key');
     expect(cfg.geminiModel).toBe('gemini-3.5-flash-lite');
     expect(cfg.bfsApiBaseUrl).toBe('http://127.0.0.1:8000/api');
+    expect(cfg.dfsWebBaseUrl).toBe('https://dailyfantasysoccer.com');
     expect(cfg.kbFilePath).toBe('./kb/bff-bot-knowledge-base-v1.0.md');
     expect(cfg.dfsSyncIntervalMs).toBe(300000);
     expect(cfg.dfsStaleAfterMs).toBe(3600000);
@@ -45,6 +46,7 @@ describe('loadConfig', () => {
       GEMINI_API_KEY: 'gemini-key',
       GEMINI_MODEL: 'gemini-2.5-pro',
       BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+      DFS_WEB_BASE_URL: 'https://stg.dailyfantasysoccer.com/',
       KB_FILE_PATH: './custom-kb.md',
       DFS_SYNC_INTERVAL_MS: '60000',
       DFS_STALE_AFTER_MS: '120000',
@@ -56,6 +58,7 @@ describe('loadConfig', () => {
 
     expect(cfg.port).toBe(4000);
     expect(cfg.geminiModel).toBe('gemini-2.5-pro');
+    expect(cfg.dfsWebBaseUrl).toBe('https://stg.dailyfantasysoccer.com');
     expect(cfg.kbFilePath).toBe('./custom-kb.md');
     expect(cfg.dfsSyncIntervalMs).toBe(60000);
     expect(cfg.dfsStaleAfterMs).toBe(120000);
@@ -86,6 +89,18 @@ describe('loadConfig', () => {
         ADMIN_GROUP_ID: 'not-a-number',
         GEMINI_API_KEY: 'gemini-key',
         BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+        DATABASE_URL: 'postgresql://postgres:secret@127.0.0.1:5432/lonlone',
+      }),
+    ).toThrow();
+    expect(() =>
+      loadConfig({
+        TELEGRAM_BOT_TOKEN: '123:abc',
+        TELEGRAM_WEBHOOK_SECRET: 'secret-token',
+        TELEGRAM_WEBHOOK_URL: 'https://bot.example.com/telegram/webhook',
+        ADMIN_GROUP_ID: '-1001234567890',
+        GEMINI_API_KEY: 'gemini-key',
+        BFS_API_BASE_URL: 'http://127.0.0.1:8000/api',
+        DFS_WEB_BASE_URL: 'not-a-url',
         DATABASE_URL: 'postgresql://postgres:secret@127.0.0.1:5432/lonlone',
       }),
     ).toThrow();

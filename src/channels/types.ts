@@ -15,9 +15,18 @@ export interface InboundMessage {
   receivedAt: number;
 }
 
+export interface ReplyButton {
+  label: string;
+  url: string;
+}
+
+export interface SendTextOptions {
+  buttons?: ReplyButton[];
+}
+
 export interface ChannelAdapter {
   readonly channel: ChannelType;
-  sendText(externalUserId: string, text: string): Promise<void>;
+  sendText(externalUserId: string, text: string, options?: SendTextOptions): Promise<void>;
   forwardMessageToTopic(
     topicId: number,
     fromChatId: string,

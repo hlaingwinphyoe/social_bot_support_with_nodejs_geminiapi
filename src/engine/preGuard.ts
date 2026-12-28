@@ -1,10 +1,12 @@
 import type { InboundMessage } from '../channels/types.js';
 import type { DfsLiveSnapshot } from '../knowledge/dfsSync.js';
 import type { SessionRecord } from '../state/sessionRepo.js';
+import type { ReplyActionKey } from './actionLinks.js';
 
 export interface PreGuardDecision {
   type: 'direct_reply' | 'escalate' | 'needs_llm';
   reply?: string;
+  suggestedActions?: ReplyActionKey[];
   intakeKind?: 'account' | 'safety_or_human';
   escalationReason?: string;
   forwardMedia?: boolean;
@@ -216,6 +218,7 @@ export function runPreGuard(
     return {
       type: 'direct_reply',
       reply: START_GREETING,
+      suggestedActions: hadSecret ? undefined : ['download_android', 'open_dfs_web'],
       sanitizedText,
       hadSecret,
     };

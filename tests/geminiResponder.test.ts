@@ -328,4 +328,47 @@ describe('GeminiResponder', () => {
     expect(out.reply).toBe(validPayload.reply);
     expect(transientClient.models.generateContent).toHaveBeenCalledTimes(2);
   });
+
+  it('validates suggested_actions and selected_fixture_id in schema and guides button selection in prompt', async () => {
+    const parsed = GeminiOutputSchema.parse({
+      ...validPayload,
+      suggested_actions: ['dfs_predictions', 'match_detail'],
+      selected_fixture_id: 1,
+    });
+    expect(parsed.suggested_actions).toEqual(['dfs_predictions', 'match_detail']);
+    expect(parsed.selected_fixture_id).toBe(1);
+
+    expect(() =>
+      GeminiOutputSchema.parse({
+        ...validPayload,
+        suggested_actions: ['https://evil.example.com'],
+      }),
+    ).toThrow();
+
+    const generateContent = vi.fn(async (_req: {
+      model: string;
+      config: Record<string, unknown>;
+      contents: string;
+    }) => ({
+      text: JSON.stringify(validPayload),
+    }));
+    const responder = new GeminiResponder({
+      apiKey: 'k',
+      model: 'gemini-3.5-flash-lite',
+      client: { models: { generateContent } },
+    });
+
+    await responder.generateReply({
+      userMessage: 'ဒီနေ့ ဘာပွဲတွေ ရှိလဲ',
+      kbMarkdown: '## 6. DFS',
+      dfsSnapshot: baseSnapshot,
+      history: [],
+      needsBotDisclosure: false,
+    });
+
+    const callArg = generateContent.mock.calls[0]![0];
+    expect(callArg.config.systemInstruction).toContain('suggested_actions');
+    expect(callArg.config.systemInstruction).toContain('selected_fixture_id');
+    expect(callArg.config.systemInstruction).toContain('dfs_predictions');
+  });
 });

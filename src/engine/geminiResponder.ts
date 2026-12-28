@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import type { DfsLiveSnapshot } from '../knowledge/dfsSync.js';
 import type { MessageRecord } from '../state/sessionRepo.js';
+import { REPLY_ACTION_KEYS } from './actionLinks.js';
 
 export const GeminiOutputSchema = z.object({
   reply: z.string().min(1),
@@ -17,6 +18,8 @@ export const GeminiOutputSchema = z.object({
   should_escalate: z.boolean(),
   escalation_reason: z.string().nullable(),
   is_sensitive_money_or_complaint: z.boolean(),
+  suggested_actions: z.array(z.enum(REPLY_ACTION_KEYS)).max(3).optional(),
+  selected_fixture_id: z.number().int().nullable().optional(),
   extracted_handoff_info: z.object({
     bff_name: z.string().nullable(),
     contact: z.string().nullable(),
@@ -143,6 +146,14 @@ function buildSystemInstruction(params: GenerateReplyParams): string {
     '- Keep replies concise: 1–3 short lines with one clear next step.',
     '- Use at most 1 emoji on normal replies, and 0 emojis when is_sensitive_money_or_complaint or should_escalate is true.',
     `- Bot disclosure: ${disclosureRule}`,
+    '',
+    '## Action Buttons (suggested_actions & selected_fixture_id)',
+    '- Never include fabricated URLs in reply text; instead select up to 3 enum keys in suggested_actions (Telegram renders them as clickable URL buttons).',
+    '- Available suggested_actions: dfs_predictions, dfs_prize_pool, dfs_leaderboard, match_detail, open_dfs_web, download_android, star_shop.',
+    '- When user asks about multiple today matches ("ဘာပွဲတွေရှိလဲ"), give a brief 2-3 line summary (match count + top 2-3 matches) and set suggested_actions = ["dfs_predictions", "dfs_prize_pool"].',
+    '- Only when user asks about ONE specific match in the live snapshot, set suggested_actions to include "match_detail" and set selected_fixture_id to that exact fixture id (otherwise keep selected_fixture_id = null).',
+    '- For app/APK download use ["download_android", "open_dfs_web"]; for Star/Coin shop use ["star_shop"].',
+    '- If should_escalate = true, is_sensitive_money_or_complaint = true, or intent = "out_of_scope", set suggested_actions = [] and selected_fixture_id = null.',
     '',
     '## Hard Safety Rules',
     '- Never ask for, store, repeat, or relay OTPs, PINs, or passwords.',

@@ -13,7 +13,7 @@ const APP_DOWNLOAD_URL = 'https://bffsports.info/app';
 const PLAY_STORE_WARNING_REPLACEMENT = 'တခြား store';
 const OTP_SAFE_INSTRUCTION =
   'လုံခြုံရေးအတွက် OTP/PIN/Password တွေကို ဘယ်သူ့ကိုမှ မပေးပါနဲ့ — အကူအညီလိုရင် Admin ဆီ ဆက်သွယ်ပေးပါ';
-const BXB_SAFE_DEFLECTION = 'BXB အကူအညီကို app ထဲက support မှာ မေးပေးပါ သူငယ်ချင်း';
+export const BXB_SAFE_DEFLECTION = 'BXB အကူအညီကို app ထဲက support မှာ မေးပေးပါ သူငယ်ချင်း';
 const MAX_LINES = 4;
 const MAX_CHARS = 450;
 

@@ -36,10 +36,11 @@ async function createTestHarness(dfsSnapshot: DfsLiveSnapshot | null = null) {
         loadedAt: '2026-12-27T10:00:00.000Z',
         mtimeMs: 1,
       }),
-    } as never,
-    dfsSync: { getSnapshot: () => dfsSnapshot } as never,
-    gemini: gemini as never,
+    },
+    dfsSync: { getSnapshot: () => dfsSnapshot },
+    gemini,
     forumBridge: bridge,
+    dfsWebBaseUrl: 'https://dailyfantasysoccer.com',
   });
 
   return { pool, repo, adapter, bridge, gemini, pipeline };
@@ -591,6 +592,122 @@ describe('MessagePipeline', () => {
     expect(cappedReply.startsWith(SECRET_REMINDER)).toBe(true);
     expect(cappedReply.split('\n').length).toBeLessThanOrEqual(4);
     expect(cappedReply.length).toBeLessThanOrEqual(450);
+    await pool.end();
+  });
+
+  it('resolves validated inline URL buttons for normal DFS replies and /start, and persists buttons metadata', async () => {
+    const freeSnapshot: DfsLiveSnapshot = {
+      ...paidSnapshot,
+      isPaidContest: false,
+      contest: { ...paidSnapshot.contest!, id: 42, entryFee: 0 },
+      fixtures: [
+        {
+          id: 701,
+          homeTeam: 'Arsenal',
+          awayTeam: 'Chelsea',
+          league: 'EPL',
+          fixtureDate: '2026-12-28T15:00:00.000Z',
+          fixtureDateYangon: '28/12/2026, 21:30 (Asia/Yangon)',
+          status: 'NS',
+        },
+      ],
+    };
+    const { pool, repo, adapter, gemini, pipeline } = await createTestHarness(freeSnapshot);
+
+    await pipeline.handleInbound(makeMsg({ text: '/start', messageId: '1' }), adapter);
+    expect(adapter.sendText).toHaveBeenLastCalledWith('500', expect.any(String), {
+      buttons: [
+        { label: '📲 Android App ဒေါင်းရန်', url: 'https://bffsports.info/app' },
+        { label: '🌐 Web မှ ဆော့ရန်', url: 'https://dailyfantasysoccer.com' },
+      ],
+    });
+
+    gemini.generateReply.mockResolvedValueOnce({
+      reply: 'ဒီနေ့ Arsenal vs Chelsea ပွဲရှိပါတယ်',
+      intent: 'dfs_live',
+      should_escalate: false,
+      escalation_reason: null,
+      is_sensitive_money_or_complaint: false,
+      suggested_actions: ['match_detail', 'dfs_predictions', 'dfs_prize_pool'],
+      selected_fixture_id: 701,
+      extracted_handoff_info: {
+        bff_name: null,
+        contact: null,
+        action_summary: null,
+        occurred_at: null,
+      },
+    });
+
+    await pipeline.handleInbound(makeMsg({ text: 'Arsenal ပွဲအကြောင်း', messageId: '2' }), adapter);
+    const expectedButtons = [
+      {
+        label: '🔎 Arsenal vs Chelsea',
+        url: 'https://dailyfantasysoccer.com/contests/42/matches/701',
+      },
+      { label: '⚽ ပွဲစဉ်အားလုံးကြည့်ရန်', url: 'https://dailyfantasysoccer.com/predictions' },
+      { label: '🏆 ဆုကြေးဇယား', url: 'https://dailyfantasysoccer.com/prize-pool' },
+    ];
+    expect(adapter.sendText).toHaveBeenLastCalledWith(
+      '500',
+      'ဒီနေ့ Arsenal vs Chelsea ပွဲရှိပါတယ်',
+      { buttons: expectedButtons },
+    );
+
+    const saved = await repo.getRecentMessages('telegram', '500', 10);
+    const lastBotMsg = saved.filter((m) => m.role === 'bot').at(-1);
+    expect(lastBotMsg?.metadata).toEqual({ buttons: expectedButtons });
+    await pool.end();
+  });
+
+  it('suppresses CTA buttons when hadSecret is true, message is sensitive, or BXB policy rewrites reply', async () => {
+    const freeSnapshot: DfsLiveSnapshot = {
+      ...paidSnapshot,
+      isPaidContest: false,
+      contest: { ...paidSnapshot.contest!, id: 42, entryFee: 0 },
+      fixtures: [],
+    };
+    const { pool, adapter, gemini, pipeline } = await createTestHarness(freeSnapshot);
+
+    await pipeline.handleInbound(makeMsg({ text: '/start OTP 123456', messageId: '1' }), adapter);
+    expect((adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[0]?.[2]).toBeUndefined();
+
+    gemini.generateReply
+      .mockResolvedValueOnce({
+        reply: 'App ထဲက ငွေလွှဲအချက်အလက်မှာ ကြည့်နိုင်ပါတယ်',
+        intent: 'coins_stars',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: true,
+        suggested_actions: ['dfs_predictions', 'star_shop'],
+        selected_fixture_id: null,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        reply: 'BXB မြန်မာကြေး → Select Voucher 500 ကျပ်',
+        intent: 'out_of_scope',
+        should_escalate: false,
+        escalation_reason: null,
+        is_sensitive_money_or_complaint: false,
+        suggested_actions: ['open_dfs_web'],
+        selected_fixture_id: null,
+        extracted_handoff_info: {
+          bff_name: null,
+          contact: null,
+          action_summary: null,
+          occurred_at: null,
+        },
+      });
+
+    await pipeline.handleInbound(makeMsg({ text: 'ဘယ်မှာကြည့်ရမလဲ', messageId: '2' }), adapter);
+    expect((adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[1]?.[2]).toBeUndefined();
+
+    await pipeline.handleInbound(makeMsg({ text: 'promo ပြောပြ', messageId: '3' }), adapter);
+    expect((adapter.sendText as ReturnType<typeof vi.fn>).mock.calls[2]?.[2]).toBeUndefined();
     await pool.end();
   });
 });

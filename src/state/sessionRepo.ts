@@ -60,6 +60,94 @@ export interface HandoffIntakePatch {
   time?: string | null;
 }
 
+/**
+ * Shared session/history storage primitives reused across domain ports.
+ */
+export interface BaseSessionStore {
+  getOrCreateSession(
+    channel: ChannelType,
+    externalUserId: string,
+    username?: string | null,
+    firstName?: string | null,
+    projectId?: string,
+  ): Promise<SessionRecord>;
+  appendMessage(
+    channel: ChannelType,
+    externalUserId: string,
+    role: MessageRole,
+    contentType: ContentType,
+    textSanitized: string,
+    intent?: string | null,
+    projectId?: string,
+    metadata?: Record<string, unknown>,
+  ): Promise<MessageRecord>;
+  getRecentMessages(
+    channel: ChannelType,
+    externalUserId: string,
+    limit?: number,
+    projectId?: string,
+  ): Promise<MessageRecord[]>;
+  mergeHandoffInfo(
+    channel: ChannelType,
+    externalUserId: string,
+    patch: HandoffIntakePatch,
+    projectId?: string,
+  ): Promise<void>;
+}
+
+/**
+ * Narrow repository contract required by MessagePipeline (ISP / DIP).
+ */
+export interface PipelineSessionStore extends BaseSessionStore {
+  markDisclosed(channel: ChannelType, externalUserId: string, projectId?: string): Promise<void>;
+}
+
+/**
+ * Narrow repository contract required by ForumBridge (ISP / DIP).
+ */
+export interface HandoffSessionStore extends BaseSessionStore {
+  updateMode(
+    channel: ChannelType,
+    externalUserId: string,
+    mode: SessionMode,
+    activeTopicId?: number | null,
+    escalationReason?: string | null,
+    projectId?: string,
+  ): Promise<void>;
+  incrementHandoffPromptCount(
+    channel: ChannelType,
+    externalUserId: string,
+    projectId?: string,
+  ): Promise<number>;
+  createTicket(
+    channel: ChannelType,
+    externalUserId: string,
+    forumTopicId: number,
+    reason: string,
+    projectId?: string,
+    metadata?: Record<string, unknown>,
+  ): Promise<HandoffTicketRecord>;
+  getOpenTicketByUser(
+    channel: ChannelType,
+    externalUserId: string,
+    projectId?: string,
+  ): Promise<HandoffTicketRecord | null>;
+  getOpenTicketByTopic(forumTopicId: number): Promise<HandoffTicketRecord | null>;
+  resolveTicketByTopic(forumTopicId: number, resolvedBy: string): Promise<HandoffTicketRecord | null>;
+}
+
+const RESET_SESSION_HANDOFF_SQL = `UPDATE sessions
+   SET mode = 'BOT',
+       active_topic_id = NULL,
+       escalation_reason = NULL,
+       handoff_bff_name = NULL,
+       handoff_contact = NULL,
+       handoff_action = NULL,
+       handoff_time = NULL,
+       handoff_prompt_count = 0,
+       updated_at = $1
+   WHERE project_id = $2 AND channel = $3 AND external_user_id = $4`;
+
 function toIso(value: unknown): string {
   if (value instanceof Date) {
     return value.toISOString();
@@ -138,7 +226,7 @@ function mapTicketRow(row: Record<string, unknown>): HandoffTicketRecord {
  * Async PostgreSQL repository for multi-project, multi-channel user sessions,
  * sanitized message history, and handoff tickets.
  */
-export class SessionRepo {
+export class SessionRepo implements PipelineSessionStore, HandoffSessionStore {
   constructor(private readonly db: PgPoolLike) {}
 
   /**
@@ -303,20 +391,12 @@ export class SessionRepo {
     externalUserId: string,
     projectId: string = DEFAULT_PROJECT_ID,
   ): Promise<void> {
-    await this.db.query(
-      `UPDATE sessions
-       SET mode = 'BOT',
-           active_topic_id = NULL,
-           escalation_reason = NULL,
-           handoff_bff_name = NULL,
-           handoff_contact = NULL,
-           handoff_action = NULL,
-           handoff_time = NULL,
-           handoff_prompt_count = 0,
-           updated_at = $1
-       WHERE project_id = $2 AND channel = $3 AND external_user_id = $4`,
-      [new Date(), projectId, channel, externalUserId],
-    );
+    await this.db.query(RESET_SESSION_HANDOFF_SQL, [
+      new Date(),
+      projectId,
+      channel,
+      externalUserId,
+    ]);
   }
 
   /**
@@ -521,20 +601,12 @@ export class SessionRepo {
         [now, resolvedBy, found.id],
       );
 
-      await client.query(
-        `UPDATE sessions
-         SET mode = 'BOT',
-             active_topic_id = NULL,
-             escalation_reason = NULL,
-             handoff_bff_name = NULL,
-             handoff_contact = NULL,
-             handoff_action = NULL,
-             handoff_time = NULL,
-             handoff_prompt_count = 0,
-             updated_at = $1
-         WHERE project_id = $2 AND channel = $3 AND external_user_id = $4`,
-        [now, found.project_id, found.channel, found.external_user_id],
-      );
+      await client.query(RESET_SESSION_HANDOFF_SQL, [
+        now,
+        found.project_id,
+        found.channel,
+        found.external_user_id,
+      ]);
 
       await client.query('COMMIT');
       return mapTicketRow(updatedRes.rows[0]!);

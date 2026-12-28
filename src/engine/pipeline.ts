@@ -1,13 +1,23 @@
-import type { ChannelAdapter, InboundMessage } from '../channels/types.js';
-import type { DfsSync } from '../knowledge/dfsSync.js';
-import type { KbLoader } from '../knowledge/kbLoader.js';
-import type { SessionRecord, SessionRepo } from '../state/sessionRepo.js';
-import type { GeminiResponder, KnownHandoffInfo } from './geminiResponder.js';
-import { enforceLengthAndLines, runPostGuard } from './postGuard.js';
+import type { ChannelAdapter, InboundMessage, ReplyButton } from '../channels/types.js';
+import type { DfsLiveSnapshot } from '../knowledge/dfsSync.js';
+import type { KbContext } from '../knowledge/kbLoader.js';
+import type {
+  MessageRecord,
+  PipelineSessionStore,
+  SessionRecord,
+} from '../state/sessionRepo.js';
+import { DEFAULT_DFS_WEB_BASE_URL, resolveReplyButtons } from './actionLinks.js';
+import type {
+  GeminiOutput,
+  GenerateReplyParams,
+  KnownHandoffInfo,
+} from './geminiResponder.js';
+import { BXB_SAFE_DEFLECTION, enforceLengthAndLines, runPostGuard } from './postGuard.js';
 import {
   redactSensitiveTokens,
   runPreGuard,
   SECRET_SAFETY_REMINDER,
+  type PreGuardDecision,
 } from './preGuard.js';
 
 export interface EscalationRequest {
@@ -40,12 +50,25 @@ export interface ForumBridgePort {
   ): Promise<void>;
 }
 
+export interface KbContextProvider {
+  getContext(): KbContext;
+}
+
+export interface DfsSnapshotProvider {
+  getSnapshot(): DfsLiveSnapshot | null;
+}
+
+export interface ReplyGenerator {
+  generateReply(params: GenerateReplyParams): Promise<GeminiOutput>;
+}
+
 export interface MessagePipelineOptions {
-  repo: SessionRepo;
-  kbLoader: KbLoader;
-  dfsSync: DfsSync;
-  gemini: GeminiResponder;
+  repo: PipelineSessionStore;
+  kbLoader: KbContextProvider;
+  dfsSync: DfsSnapshotProvider;
+  gemini: ReplyGenerator;
   forumBridge: ForumBridgePort;
+  dfsWebBaseUrl?: string;
   onError?: (err: unknown) => void;
   onLlmSuccess?: () => void;
   onEscalation?: () => void;
@@ -101,16 +124,25 @@ function toStoredUserText(msg: InboundMessage, sanitizedText: string): string {
   return sanitizedText || `[${msg.contentType}]`;
 }
 
+function prependSafetyReminderIfNeeded(reply: string, hadSecret: boolean): string {
+  if (!hadSecret || reply.includes(SECRET_SAFETY_REMINDER)) {
+    return reply;
+  }
+  const combined = reply ? `${SECRET_SAFETY_REMINDER}\n${reply}` : SECRET_SAFETY_REMINDER;
+  return enforceLengthAndLines(combined).text;
+}
+
 /**
  * Orchestrates inbound user messages across session modes:
  * BOT (preGuard -> Gemini -> postGuard), COLLECTING_HANDOFF, and HUMAN_HANDOFF.
  */
 export class MessagePipeline {
-  private readonly repo: SessionRepo;
-  private readonly kbLoader: KbLoader;
-  private readonly dfsSync: DfsSync;
-  private readonly gemini: GeminiResponder;
+  private readonly repo: PipelineSessionStore;
+  private readonly kbLoader: KbContextProvider;
+  private readonly dfsSync: DfsSnapshotProvider;
+  private readonly gemini: ReplyGenerator;
   private readonly forumBridge: ForumBridgePort;
+  private readonly dfsWebBaseUrl: string;
   private readonly onError?: (err: unknown) => void;
   private readonly onLlmSuccess?: () => void;
   private readonly onEscalation?: () => void;
@@ -121,6 +153,7 @@ export class MessagePipeline {
     this.dfsSync = options.dfsSync;
     this.gemini = options.gemini;
     this.forumBridge = options.forumBridge;
+    this.dfsWebBaseUrl = options.dfsWebBaseUrl ?? DEFAULT_DFS_WEB_BASE_URL;
     this.onError = options.onError;
     this.onLlmSuccess = options.onLlmSuccess;
     this.onEscalation = options.onEscalation;
@@ -138,31 +171,7 @@ export class MessagePipeline {
     );
 
     if (session.mode === 'HUMAN_HANDOFF' || session.mode === 'COLLECTING_HANDOFF') {
-      const { sanitizedText, hadSecret } = sanitizeInboundText(msg);
-      await this.repo.appendMessage(
-        msg.channel,
-        msg.externalUserId,
-        'user',
-        msg.contentType,
-        toStoredUserText(msg, sanitizedText),
-        null,
-      );
-
-      if (hadSecret) {
-        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
-      }
-
-      if (session.mode === 'HUMAN_HANDOFF') {
-        await this.forumBridge.forwardUserMessage(msg, adapter, session, sanitizedText, hadSecret);
-      } else {
-        await this.forumBridge.handleCollectingReply(
-          msg,
-          adapter,
-          session,
-          sanitizedText,
-          hadSecret,
-        );
-      }
+      await this.handleActiveHandoff(msg, adapter, session);
       return;
     }
 
@@ -180,36 +189,12 @@ export class MessagePipeline {
     );
 
     if (decision.type === 'direct_reply') {
-      const baseReply = decision.reply ?? '';
-      const guardedBase = decision.hadSecret
-        ? runPostGuard({
-            reply: baseReply,
-            should_escalate: false,
-            is_sensitive_money_or_complaint: true,
-          }).reply
-        : baseReply;
-      const finalReply =
-        decision.hadSecret && !guardedBase.includes(SECRET_SAFETY_REMINDER)
-          ? enforceLengthAndLines(
-              guardedBase ? `${SECRET_SAFETY_REMINDER}\n${guardedBase}` : SECRET_SAFETY_REMINDER,
-            ).text
-          : guardedBase;
-
-      await this.sendAndRecordBotReply(msg, adapter, finalReply, null);
-
-      if (msg.contentType === 'text' && START_COMMAND_RE.test((msg.text ?? '').trim())) {
-        await this.repo.markDisclosed(msg.channel, msg.externalUserId);
-      }
+      await this.handleDirectReply(msg, adapter, decision, dfsSnapshot);
       return;
     }
 
     if (decision.type === 'escalate') {
-      if (decision.hadSecret) {
-        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
-      }
-
-      this.onEscalation?.();
-      await this.forumBridge.escalate({
+      await this.triggerEscalation({
         msg,
         adapter,
         session,
@@ -222,31 +207,9 @@ export class MessagePipeline {
       return;
     }
 
-    let llmOutput;
-    try {
-      const kbContext = this.kbLoader.getContext();
-      llmOutput = await this.gemini.generateReply({
-        userMessage: decision.sanitizedText,
-        kbMarkdown: kbContext.authoritativeMarkdown,
-        outOfScopeSections: kbContext.outOfScopeSections,
-        dfsSnapshot,
-        history,
-        needsBotDisclosure: session.disclosed_bot === 0,
-        knownHandoffInfo: {
-          bff_name: session.handoff_bff_name,
-          contact: session.handoff_contact,
-          action_summary: session.handoff_action,
-          occurred_at: session.handoff_time,
-        },
-      });
-      this.onLlmSuccess?.();
-    } catch (err) {
-      this.reportError(err);
-      if (decision.hadSecret) {
-        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
-      }
-      this.onEscalation?.();
-      await this.forumBridge.escalate({
+    const llmOutput = await this.tryGenerateReply(decision, session, history, dfsSnapshot);
+    if (!llmOutput) {
+      await this.triggerEscalation({
         msg,
         adapter,
         session,
@@ -264,41 +227,7 @@ export class MessagePipeline {
     );
 
     if (llmOutput.should_escalate || paidContestEscalation) {
-      let latestSession = session;
-      const normalizedInfo = normalizeHandoffInfo(llmOutput.extracted_handoff_info);
-      if (hasAnyHandoffInfo(normalizedInfo)) {
-        await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
-          bff_name: normalizedInfo.bff_name,
-          contact: normalizedInfo.contact,
-          action: normalizedInfo.action_summary,
-          time: normalizedInfo.occurred_at,
-        });
-        latestSession = await this.repo.getOrCreateSession(
-          msg.channel,
-          msg.externalUserId,
-          msg.username ?? null,
-          msg.firstName ?? null,
-        );
-      }
-
-      if (decision.hadSecret) {
-        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
-      }
-      const normalizedReason = llmOutput.escalation_reason?.trim() || null;
-      const reason = paidContestEscalation
-        ? 'paid_dfs_contest'
-        : (normalizedReason ?? 'llm_escalate');
-      this.onEscalation?.();
-      await this.forumBridge.escalate({
-        msg,
-        adapter,
-        session: latestSession,
-        reason,
-        intakeKind: resolveIntakeKind(reason),
-        sanitizedText: decision.sanitizedText,
-        hadSecret: decision.hadSecret,
-        extractedInfo: normalizedInfo,
-      });
+      await this.escalateFromLlm(msg, adapter, session, decision, llmOutput, paidContestEscalation);
       return;
     }
 
@@ -310,11 +239,7 @@ export class MessagePipeline {
     });
 
     if (!guarded.reply.trim()) {
-      if (decision.hadSecret) {
-        await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
-      }
-      this.onEscalation?.();
-      await this.forumBridge.escalate({
+      await this.triggerEscalation({
         msg,
         adapter,
         session,
@@ -326,16 +251,157 @@ export class MessagePipeline {
       return;
     }
 
-    const finalReply =
-      decision.hadSecret && !guarded.reply.includes(SECRET_SAFETY_REMINDER)
-        ? enforceLengthAndLines(`${SECRET_SAFETY_REMINDER}\n${guarded.reply}`).text
-        : guarded.reply;
-
-    await this.sendAndRecordBotReply(msg, adapter, finalReply, llmOutput.intent);
+    const finalReply = prependSafetyReminderIfNeeded(guarded.reply, decision.hadSecret);
+    const buttons = resolveReplyButtons({
+      actions: llmOutput.suggested_actions ?? [],
+      selectedFixtureId: llmOutput.selected_fixture_id ?? null,
+      dfsSnapshot,
+      dfsWebBaseUrl: this.dfsWebBaseUrl,
+      suppress:
+        decision.hadSecret ||
+        llmOutput.is_sensitive_money_or_complaint ||
+        guarded.reply === BXB_SAFE_DEFLECTION,
+    });
+    await this.sendAndRecordBotReply(msg, adapter, finalReply, llmOutput.intent, buttons);
 
     if (session.disclosed_bot === 0) {
       await this.repo.markDisclosed(msg.channel, msg.externalUserId);
     }
+  }
+
+  private async handleActiveHandoff(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    session: SessionRecord,
+  ): Promise<void> {
+    const { sanitizedText, hadSecret } = sanitizeInboundText(msg);
+    await this.repo.appendMessage(
+      msg.channel,
+      msg.externalUserId,
+      'user',
+      msg.contentType,
+      toStoredUserText(msg, sanitizedText),
+      null,
+    );
+
+    if (hadSecret) {
+      await this.sendAndRecordBotReply(msg, adapter, SECRET_SAFETY_REMINDER, null);
+    }
+
+    if (session.mode === 'HUMAN_HANDOFF') {
+      await this.forumBridge.forwardUserMessage(msg, adapter, session, sanitizedText, hadSecret);
+    } else {
+      await this.forumBridge.handleCollectingReply(msg, adapter, session, sanitizedText, hadSecret);
+    }
+  }
+
+  private async handleDirectReply(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    decision: PreGuardDecision,
+    dfsSnapshot: DfsLiveSnapshot | null,
+  ): Promise<void> {
+    const baseReply = decision.reply ?? '';
+    const guardedBase = decision.hadSecret
+      ? runPostGuard({
+          reply: baseReply,
+          should_escalate: false,
+          is_sensitive_money_or_complaint: true,
+        }).reply
+      : baseReply;
+
+    const finalReply = prependSafetyReminderIfNeeded(guardedBase, decision.hadSecret);
+    const buttons = resolveReplyButtons({
+      actions: decision.suggestedActions ?? [],
+      dfsSnapshot,
+      dfsWebBaseUrl: this.dfsWebBaseUrl,
+      suppress: decision.hadSecret,
+    });
+    await this.sendAndRecordBotReply(msg, adapter, finalReply, null, buttons);
+
+    if (msg.contentType === 'text' && START_COMMAND_RE.test((msg.text ?? '').trim())) {
+      await this.repo.markDisclosed(msg.channel, msg.externalUserId);
+    }
+  }
+
+  private async tryGenerateReply(
+    decision: PreGuardDecision,
+    session: SessionRecord,
+    history: MessageRecord[],
+    dfsSnapshot: DfsLiveSnapshot | null,
+  ): Promise<GeminiOutput | null> {
+    try {
+      const kbContext = this.kbLoader.getContext();
+      const output = await this.gemini.generateReply({
+        userMessage: decision.sanitizedText,
+        kbMarkdown: kbContext.authoritativeMarkdown,
+        outOfScopeSections: kbContext.outOfScopeSections,
+        dfsSnapshot,
+        history,
+        needsBotDisclosure: session.disclosed_bot === 0,
+        knownHandoffInfo: {
+          bff_name: session.handoff_bff_name,
+          contact: session.handoff_contact,
+          action_summary: session.handoff_action,
+          occurred_at: session.handoff_time,
+        },
+      });
+      this.onLlmSuccess?.();
+      return output;
+    } catch (err) {
+      this.reportError(err);
+      return null;
+    }
+  }
+
+  private async escalateFromLlm(
+    msg: InboundMessage,
+    adapter: ChannelAdapter,
+    session: SessionRecord,
+    decision: PreGuardDecision,
+    llmOutput: GeminiOutput,
+    paidContestEscalation: boolean,
+  ): Promise<void> {
+    let latestSession = session;
+    const normalizedInfo = normalizeHandoffInfo(llmOutput.extracted_handoff_info);
+    if (hasAnyHandoffInfo(normalizedInfo)) {
+      await this.repo.mergeHandoffInfo(msg.channel, msg.externalUserId, {
+        bff_name: normalizedInfo.bff_name,
+        contact: normalizedInfo.contact,
+        action: normalizedInfo.action_summary,
+        time: normalizedInfo.occurred_at,
+      });
+      latestSession = await this.repo.getOrCreateSession(
+        msg.channel,
+        msg.externalUserId,
+        msg.username ?? null,
+        msg.firstName ?? null,
+      );
+    }
+
+    const normalizedReason = llmOutput.escalation_reason?.trim() || null;
+    const reason = paidContestEscalation
+      ? 'paid_dfs_contest'
+      : (normalizedReason ?? 'llm_escalate');
+
+    await this.triggerEscalation({
+      msg,
+      adapter,
+      session: latestSession,
+      reason,
+      intakeKind: resolveIntakeKind(reason),
+      sanitizedText: decision.sanitizedText,
+      hadSecret: decision.hadSecret,
+      extractedInfo: normalizedInfo,
+    });
+  }
+
+  private async triggerEscalation(request: EscalationRequest): Promise<void> {
+    if (request.hadSecret) {
+      await this.sendAndRecordBotReply(request.msg, request.adapter, SECRET_SAFETY_REMINDER, null);
+    }
+    this.onEscalation?.();
+    await this.forumBridge.escalate(request);
   }
 
   private async sendAndRecordBotReply(
@@ -343,9 +409,24 @@ export class MessagePipeline {
     adapter: ChannelAdapter,
     text: string,
     intent: string | null,
+    buttons: ReplyButton[] = [],
   ): Promise<void> {
-    await adapter.sendText(msg.externalUserId, text);
-    await this.repo.appendMessage(msg.channel, msg.externalUserId, 'bot', 'text', text, intent);
+    if (buttons.length > 0) {
+      await adapter.sendText(msg.externalUserId, text, { buttons });
+    } else {
+      await adapter.sendText(msg.externalUserId, text);
+    }
+    const metadata = buttons.length > 0 ? { buttons } : {};
+    await this.repo.appendMessage(
+      msg.channel,
+      msg.externalUserId,
+      'bot',
+      'text',
+      text,
+      intent,
+      undefined,
+      metadata,
+    );
   }
 
   private reportError(err: unknown): void {

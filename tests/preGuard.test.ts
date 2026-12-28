@@ -354,4 +354,14 @@ describe('preGuard', () => {
     expect(res.sanitizedText).not.toContain('482910');
     expect(res.reply).toContain('OTP');
   });
+
+  it('attaches download_android and open_dfs_web suggestedActions only on clean /start greetings', () => {
+    const startRes = runPreGuard(mkMsg({ text: '/start' }), baseSession, null);
+    expect(startRes.type).toBe('direct_reply');
+    expect(startRes.suggestedActions).toEqual(['download_android', 'open_dfs_web']);
+
+    const bxbRes = runPreGuard(mkMsg({ text: 'BXB promo' }), baseSession, null);
+    expect(bxbRes.type).toBe('direct_reply');
+    expect(bxbRes.suggestedActions).toBeUndefined();
+  });
 });

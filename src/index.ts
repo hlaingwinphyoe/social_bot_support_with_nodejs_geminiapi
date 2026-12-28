@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import type { Bot } from 'grammy';
 import type { Update } from 'grammy/types';
 import pino from 'pino';
 import { loadConfig } from './config.js';
@@ -11,13 +13,97 @@ import { KbLoader } from './knowledge/kbLoader.js';
 import { OpsMonitor } from './ops/opsMonitor.js';
 import { RateLimiter } from './queue/rateLimiter.js';
 import { UserQueue } from './queue/userQueue.js';
-import { initDatabase } from './state/db.js';
+import { initDatabase, type PgPoolLike } from './state/db.js';
 import { SessionRepo } from './state/sessionRepo.js';
 import { createBot } from './transport/bot.js';
-import { createServer } from './transport/server.js';
+import { createServer, type HealthStatus } from './transport/server.js';
 
 const DAY_MS = 86_400_000;
 const DRAIN_TIMEOUT_MS = 10_000;
+
+async function probeHealth(
+  pool: PgPoolLike,
+  kbLoader: KbLoader,
+  dfsSync: DfsSync,
+): Promise<HealthStatus> {
+  let database = false;
+  try {
+    await pool.query('SELECT 1');
+    database = true;
+  } catch {
+    database = false;
+  }
+  const kbLoaded = kbLoader.isLoaded();
+  const snapshot = dfsSync.getSnapshot();
+  const dfsAgeMs = dfsSync.getSnapshotAgeMs();
+  const dfsStale = snapshot ? snapshot.isStale : true;
+  return {
+    ok: database && kbLoaded,
+    database,
+    kbLoaded,
+    dfsStale,
+    dfsAgeMs,
+  };
+}
+
+async function syncTelegramWebhook(
+  bot: Bot,
+  webhookUrl: string,
+  webhookSecret: string,
+  logger: pino.Logger,
+): Promise<void> {
+  try {
+    const info = await bot.api.getWebhookInfo();
+    if (info.url !== webhookUrl) {
+      await bot.api.setWebhook(webhookUrl, { secret_token: webhookSecret });
+      logger.info({ url: webhookUrl }, 'Auto-configured Telegram webhook');
+    }
+  } catch (err) {
+    logger.error({ err }, 'Startup webhook verification/sync failed');
+  }
+}
+
+function registerGracefulShutdown(params: {
+  app: FastifyInstance;
+  userQueue: UserQueue;
+  pool: PgPoolLike;
+  dfsSync: DfsSync;
+  getMaintenanceTimer: () => NodeJS.Timeout | null;
+  logger: pino.Logger;
+}): void {
+  const { app, userQueue, pool, dfsSync, getMaintenanceTimer, logger } = params;
+  let shuttingDown = false;
+
+  const shutdown = async (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ signal }, 'Shutting down');
+
+    const timer = getMaintenanceTimer();
+    if (timer !== null) clearInterval(timer);
+    dfsSync.stop();
+
+    let exitCode = 0;
+    try {
+      await app.close();
+      await userQueue.drain(DRAIN_TIMEOUT_MS);
+    } catch (err) {
+      exitCode = 1;
+      logger.error({ err }, 'Graceful shutdown failed');
+    } finally {
+      try {
+        await pool.end();
+      } catch (err) {
+        exitCode = 1;
+        logger.error({ err }, 'Failed to close Postgres pool');
+      }
+      process.exit(exitCode);
+    }
+  };
+
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+}
 
 async function main(): Promise<void> {
   const logger = pino();
@@ -33,7 +119,6 @@ async function main(): Promise<void> {
   kbLoader.load();
 
   const snapshotPath = path.join(config.dataDir, 'dfs-live.json');
-
   let sendAdminAlert: ((message: string) => Promise<void>) | null = null;
   const opsMonitor = new OpsMonitor({
     alertCooldownMs: config.opsAlertCooldownMs,
@@ -74,6 +159,7 @@ async function main(): Promise<void> {
       dfsSync,
       gemini,
       forumBridge,
+      dfsWebBaseUrl: config.dfsWebBaseUrl,
       onLlmSuccess: () => opsMonitor.recordGeminiSuccess(),
       onEscalation: () => opsMonitor.recordEscalation(),
       onError: (err) => {
@@ -89,26 +175,7 @@ async function main(): Promise<void> {
       windowMs: config.rateLimitWindowMs,
     });
 
-    const getHealth = async () => {
-      let database = false;
-      try {
-        await pool.query('SELECT 1');
-        database = true;
-      } catch {
-        database = false;
-      }
-      const kbLoaded = kbLoader.isLoaded();
-      const snapshot = dfsSync.getSnapshot();
-      const dfsAgeMs = dfsSync.getSnapshotAgeMs();
-      const dfsStale = snapshot ? snapshot.isStale : true;
-      return {
-        ok: database && kbLoaded,
-        database,
-        kbLoaded,
-        dfsStale,
-        dfsAgeMs,
-      };
-    };
+    const getHealth = () => probeHealth(pool, kbLoader, dfsSync);
 
     const bot = createBot({
       token: config.telegramBotToken,
@@ -135,19 +202,8 @@ async function main(): Promise<void> {
     };
 
     await bot.init();
-
     if (config.autoSetWebhook) {
-      try {
-        const info = await bot.api.getWebhookInfo();
-        if (info.url !== config.telegramWebhookUrl) {
-          await bot.api.setWebhook(config.telegramWebhookUrl, {
-            secret_token: config.telegramWebhookSecret,
-          });
-          logger.info({ url: config.telegramWebhookUrl }, 'Auto-configured Telegram webhook');
-        }
-      } catch (err) {
-        logger.error({ err }, 'Startup webhook verification/sync failed');
-      }
+      await syncTelegramWebhook(bot, config.telegramWebhookUrl, config.telegramWebhookSecret, logger);
     }
 
     const app = createServer({
@@ -171,33 +227,14 @@ async function main(): Promise<void> {
     maintenanceTimer = setInterval(() => void runMaintenance(), DAY_MS);
     maintenanceTimer.unref();
 
-    let shuttingDown = false;
-    const shutdown = async (signal: NodeJS.Signals) => {
-      if (shuttingDown) return;
-      shuttingDown = true;
-      logger.info({ signal }, 'Shutting down');
-      if (maintenanceTimer !== null) clearInterval(maintenanceTimer);
-      dfsSync.stop();
-      let exitCode = 0;
-      try {
-        await app.close();
-        await userQueue.drain(DRAIN_TIMEOUT_MS);
-      } catch (err) {
-        exitCode = 1;
-        logger.error({ err }, 'Graceful shutdown failed');
-      } finally {
-        try {
-          await pool.end();
-        } catch (err) {
-          exitCode = 1;
-          logger.error({ err }, 'Failed to close Postgres pool');
-        }
-        process.exit(exitCode);
-      }
-    };
-
-    process.once('SIGINT', () => void shutdown('SIGINT'));
-    process.once('SIGTERM', () => void shutdown('SIGTERM'));
+    registerGracefulShutdown({
+      app,
+      userQueue,
+      pool,
+      dfsSync,
+      getMaintenanceTimer: () => maintenanceTimer,
+      logger,
+    });
 
     await app.listen({ port: config.port, host: '0.0.0.0' });
     logger.info({ port: config.port }, 'LonLon Telegram support bot listening');

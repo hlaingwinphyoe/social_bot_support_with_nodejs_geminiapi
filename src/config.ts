@@ -33,6 +33,15 @@ const envSchema = z.object({
   GEMINI_API_KEY: nonEmptyEnvString(),
   GEMINI_MODEL: optionalStringWithDefault('gemini-3.5-flash-lite'),
   BFS_API_BASE_URL: z.string().trim().url(),
+  DFS_WEB_BASE_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .url()
+      .default('https://dailyfantasysoccer.com')
+      .transform((u) => u.replace(/\/+$/, '')),
+  ),
   KB_FILE_PATH: optionalStringWithDefault('./kb/bff-bot-knowledge-base-v1.0.md'),
   DFS_SYNC_INTERVAL_MS: optionalIntWithDefault(300000),
   DFS_STALE_AFTER_MS: optionalIntWithDefault(3600000),
@@ -58,6 +67,7 @@ export interface AppConfig {
   geminiApiKey: string;
   geminiModel: string;
   bfsApiBaseUrl: string;
+  dfsWebBaseUrl: string;
   kbFilePath: string;
   dfsSyncIntervalMs: number;
   dfsStaleAfterMs: number;
@@ -85,6 +95,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     geminiApiKey: parsed.GEMINI_API_KEY,
     geminiModel: parsed.GEMINI_MODEL,
     bfsApiBaseUrl: parsed.BFS_API_BASE_URL,
+    dfsWebBaseUrl: parsed.DFS_WEB_BASE_URL,
     kbFilePath: parsed.KB_FILE_PATH,
     dfsSyncIntervalMs: parsed.DFS_SYNC_INTERVAL_MS,
     dfsStaleAfterMs: parsed.DFS_STALE_AFTER_MS,

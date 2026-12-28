@@ -665,4 +665,61 @@ describe('ForumBridge', () => {
     expect(botMsgs.some((m) => m.text_sanitized.includes('အောက်ကအချက်လေးတွေ'))).toBe(true);
     await pool.end();
   });
+
+  it('does not resurrect session or send confirmation if admin sends /resolve while posting Handoff Ready', async () => {
+    const { pool, repo } = await createTestDb();
+    const adapter = mkAdapter();
+    const bridge = new ForumBridge(repo, -100123);
+
+    const session = await repo.getOrCreateSession('telegram', '94', 'r2', 'Race2');
+    await bridge.escalate({
+      session,
+      msg: mkMsg({ externalUserId: '94', username: 'r2', firstName: 'Race2' }),
+      adapter,
+      reason: 'deposit_missing',
+      intakeKind: 'account',
+      sanitizedText: 'ကွိုင်ဖြည့်တာ မဝင်သေး',
+      hadSecret: false,
+      extractedInfo: {
+        bff_name: 'race2',
+        contact: null,
+        action_summary: 'coin deposit',
+        occurred_at: null,
+      },
+    });
+
+    const collecting = await repo.getOrCreateSession('telegram', '94', null, 'Race2');
+    expect(collecting.mode).toBe('COLLECTING_HANDOFF');
+    (adapter.sendText as ReturnType<typeof vi.fn>).mockClear();
+    (adapter.sendTopicText as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_topicId: number, text: string) => {
+        if (text.startsWith('Handoff Ready:')) {
+          await bridge.handleAdminTopicMessage(888, 'admin1', '700', '/resolve', adapter);
+        }
+      },
+    );
+
+    await bridge.handleCollectingReply(
+      mkMsg({
+        externalUserId: '94',
+        username: 'r2',
+        firstName: 'Race2',
+        text: '09987654321 မနေ့က 8:30 pm',
+        messageId: '2',
+      }),
+      adapter,
+      collecting,
+      '09987654321 မနေ့က 8:30 pm',
+      false,
+    );
+
+    const after = await repo.getOrCreateSession('telegram', '94', null, 'Race2');
+    expect(after.mode).toBe('BOT');
+    expect(await repo.getOpenTicketByTopic(888)).toBeNull();
+    const sentTexts = (adapter.sendText as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+      String(c[1]),
+    );
+    expect(sentTexts.every((t) => !t.includes('အကြောင်းကြားပေးပြီးပါပြီ'))).toBe(true);
+    await pool.end();
+  });
 });

@@ -1,5 +1,5 @@
 import type { Api } from 'grammy';
-import type { ChannelAdapter, ContentType } from './types.js';
+import type { ChannelAdapter, ContentType, SendTextOptions } from './types.js';
 
 export type TelegramApi = Pick<
   Api,
@@ -33,8 +33,17 @@ export class TelegramAdapter implements ChannelAdapter {
     private readonly adminGroupId: number,
   ) {}
 
-  async sendText(externalUserId: string, text: string): Promise<void> {
-    await this.api.sendMessage(externalUserId, text);
+  async sendText(externalUserId: string, text: string, options?: SendTextOptions): Promise<void> {
+    const buttons = options?.buttons;
+    if (!buttons || buttons.length === 0) {
+      await this.api.sendMessage(externalUserId, text);
+      return;
+    }
+    await this.api.sendMessage(externalUserId, text, {
+      reply_markup: {
+        inline_keyboard: buttons.map((btn) => [{ text: btn.label, url: btn.url }]),
+      },
+    });
   }
 
   async forwardMessageToTopic(
